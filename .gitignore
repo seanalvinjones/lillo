@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+.DS_Store
+.env*
+*.sqlite*
+*.db*
+*.wav
+*.m4a
+*.gguf
+*.app/
+*.xcuserstate
+xcuserdata/
