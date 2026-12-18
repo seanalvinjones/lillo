@@ -63,6 +63,8 @@ struct NativeMeetingRow: View {
     private var status: String {
         if meetings.startingID == record.id { return "Starting recording" }
         if meetings.activeID == record.id { return "Recording" }
+        if meetings.generatingNotesID == record.id { return "Writing summary…" }
+        if meetings.notesQueue.contains(record.id) { return "Summary queued" }
         if meetings.processingID == record.id { return "Transcribing · \(record.segments.count) sections saved" }
         if meetings.pendingIDs.contains(record.id) { return "Queued · recording saved" }
         if record.status == .recording || record.status == .transcribing { return "Interrupted · recording saved" }
@@ -88,6 +90,9 @@ struct NativeMeetingDetail: View {
             }.buttonStyle(NativeBorderlessButtonStyle())
             }
             if let error = record.error { Text(error).font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary) }
+            if record.status == .complete && !record.segments.isEmpty {
+                MeetingSummary(record: record, meetings: meetings)
+            }
             NativeTranscriptHeading(title: record.title, transcript: record.transcript)
             if !record.segments.contains(where: { $0.source == "imported" }) {
             HStack {
@@ -220,5 +225,38 @@ struct NativeSpeakerNameRow: View {
         }
         .onAppear { draft = savedName ?? "" }
         .onChange(of: savedName) { _, value in if !focused { draft = value ?? "" } }
+    }
+}
+
+private struct MeetingSummary: View {
+    let record: NativeMeeting
+    @ObservedObject var meetings: NativeMeetingModel
+    @State private var draft = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Meeting summary").font(NativeTypography.body(14, weight: .semibold))
+                Spacer()
+                if meetings.generatingNotesID == record.id {
+                    ProgressView().controlSize(.small)
+                    Button("Cancel") { meetings.cancelNotes() }
+                } else if meetings.notesQueue.contains(record.id) {
+                    Text("Queued")
+                } else if draft.isEmpty {
+                    Button("Generate summary") { meetings.generateNotes(record) }
+                        .disabled(meetings.generatingNotesID != nil)
+                }
+            }.buttonStyle(NativeBorderlessButtonStyle())
+            if !draft.isEmpty {
+                Text(draft).font(NativeTypography.body(13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            if !record.notes.isEmpty {
+                Text("My notes").font(NativeTypography.body(14, weight: .semibold))
+                Text(record.notes).textSelection(.enabled)
+            }
+        }.task(id: meetings.draftVersion) {
+            do { draft = try await meetings.generatedDraft(for: record.id) }
+            catch { if !Task.isCancelled { meetings.error = error.localizedDescription } }
+        }
     }
 }

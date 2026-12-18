@@ -36,10 +36,12 @@ final class NativeTerminationCoordinator {
 @MainActor
 final class NativeAppDelegate: NSObject, NSApplicationDelegate {
     private let termination = NativeTerminationCoordinator()
+    private let callPrompt = CallPrompt()
     private let control = NativeControlHost()
     private var retentionWork: Task<Void, Never>?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NativeAppearance.shared.applyIcon()
+        callPrompt.start()
         retentionWork = Task { @MainActor in
             while !Task.isCancelled {
                 await NativeHistoryRetentionSettings.shared.cleanIfIdle()
@@ -76,7 +78,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate {
             await NativeRecordingModel.shared.shutdown()
         }, terminate: { sender.terminate(nil) })
     }
-    func applicationWillTerminate(_ notification: Notification) { control.stop(); NativeRecordingModel.shared.close() }
+    func applicationWillTerminate(_ notification: Notification) { callPrompt.stop(); control.stop(); NativeRecordingModel.shared.close() }
 }
 
 struct NativeMenu: View {
