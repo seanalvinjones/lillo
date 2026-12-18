@@ -263,6 +263,8 @@ final class LibraryModel: ObservableObject {
 }
 
 struct NativeLibraryView: View {
+    @AppStorage("autoMeetingSummary") private var autoSummary = true
+    @AppStorage("promptForMeetings") private var promptForMeetings = true
     var embedded = false
     @ObservedObject private var appearance: NativeAppearance
     @Environment(\.colorScheme) private var colorScheme
@@ -341,6 +343,9 @@ struct NativeLibraryView: View {
             case .failure(let error): nativeMeetings.error = error.localizedDescription
             }
         }
+        .onChange(of: nativeMeetings.activeID) { _, id in
+            if let id { selectedMeetingID = id.uuidString }
+        }
         .onChange(of: historyActions.savedOnly) { _, _ in visibleHistoryCount = 30 }
         .onChange(of: historyActions.showRemoved) { _, _ in visibleHistoryCount = 30 }
         .task { await historyActions.load() }
@@ -403,6 +408,8 @@ struct NativeLibraryView: View {
                 .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
                 .background(NativePalette.text(colorScheme), in: Capsule())
             }.buttonStyle(NativePlainButtonStyle()).disabled(nativeMeetings.starting || nativeMeetings.stopping)
+            Toggle("Ask to record when a call app uses the mic", isOn: $promptForMeetings)
+            Toggle("Summarize on this Mac after transcription", isOn: $autoSummary)
             Text("Speaker names use speaking indicators exposed by your call window through Accessibility. Missing or ambiguous indicators keep anonymous speaker labels.")
                 .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
         }

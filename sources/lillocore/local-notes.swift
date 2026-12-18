@@ -50,10 +50,15 @@ public struct LocalNotes: Sendable {
         }
     }
     public func notes(from transcript: String) async throws -> String {
-        var chunks: [String] = [], chunk = ""
+        var chunks: [String] = [], chunk = "", length = 0
         for word in transcript.split(whereSeparator: \.isWhitespace) {
-            if chunk.count + (chunk.isEmpty ? 0 : 1) + word.count > 12000, !chunk.isEmpty { chunks.append(chunk); chunk = "" }
-            chunk += (chunk.isEmpty ? "" : " ") + word
+            let count = word.count
+            if length + 1 + count > 12000, length > 0 {
+                chunks.append(chunk); chunk = ""; length = 0
+            }
+            if length > 0 { chunk.append(" "); length += 1 }
+            chunk.append(contentsOf: word)
+            length += count
         }
         if !chunk.isEmpty { chunks.append(chunk) }
         guard !chunks.isEmpty else { throw URLError(.zeroByteResource) }

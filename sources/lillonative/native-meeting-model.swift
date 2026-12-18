@@ -25,6 +25,9 @@ final class NativeMeetingModel: ObservableObject {
     private var viewedSpeakerMeetingID: UUID?
     private let speakerEngine: ReduxTranscriber
     private let speakerAnalysis: MeetingSpeakerAnalysis
+    @Published private(set) var draftVersion = 0
+    @Published private(set) var notesQueue: [UUID] = []
+    private var pendingNotes: [UUID: (NativeMeeting, LocalNotes)] = [:]
     private var notesWork: Task<Void, Never>?
     private let store: NativeMeetings
     private let directory: URL
@@ -64,7 +67,10 @@ final class NativeMeetingModel: ObservableObject {
     }
 
     func refresh() async {
-        do { records = try await store.records() }
+        do {
+            let latest = try await store.records()
+            if latest != records { records = latest }
+        }
         catch { self.error = error.localizedDescription }
     }
 
@@ -189,12 +195,13 @@ final class NativeMeetingModel: ObservableObject {
                         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             segments.append(NativeMeetingSegment(source: span.source, start: time, end: time + chunk.duration, text: text))
                         }
-                        _ = try await store.progress(id: record.id, status: .transcribing, segments: NativeMeeting.merging(record.segments, segments))
-                        await refresh()
+                        let saved = try await store.progress(id: record.id, status: .transcribing, segments: NativeMeeting.merging(record.segments, segments))
+                        if let i = records.firstIndex(where: { $0.id == saved.id }) { records[i] = saved }
                     }
                 }
-                _ = try await store.progress(id: record.id, status: .complete, segments: segments,
+                let completed = try await store.progress(id: record.id, status: .complete, segments: segments,
                     error: evidence.timingIsEstimated == true ? "Recovered audio: original track timing was unavailable. Microphone and system tracks may not align." : nil)
+                if !Task.isCancelled { scheduleSummary(completed) }
             } catch {
                 let retained = NativeMeeting.merging(record.segments, segments)
                 _ = try? await store.progress(id: record.id, status: .interrupted, segments: retained,
@@ -272,6 +279,7 @@ final class NativeMeetingModel: ObservableObject {
     func cancelSpeakerAnalysis() { speakerWork?.cancel() }
     func shutdown() async {
         shuttingDown = true
+        notesQueue.removeAll(); pendingNotes.removeAll()
         speakerReadGeneration += 1
         speakerEvidence = [:]
         speakerNames = [:]
@@ -283,22 +291,66 @@ final class NativeMeetingModel: ObservableObject {
         await speakerWork?.value
         await speakerEngine.shutdown()
     }
-    func generateNotes(_ record: NativeMeeting, template: MeetingNoteTemplate = .general, service: LocalNotes? = nil) {
+    func scheduleSummary(_ record: NativeMeeting, service: LocalNotes = LocalNotes(), enabled: Bool = UserDefaults.standard.object(forKey: "autoMeetingSummary") as? Bool ?? true) {
+        guard enabled, !shuttingDown, record.status == .complete, !record.segments.isEmpty,
+              record.id != generatingNotesID, pendingNotes[record.id] == nil else { return }
+        pendingNotes[record.id] = (record, service)
+        notesQueue.append(record.id)
+        nextSummary()
+    }
+
+    private func nextSummary() {
+        guard !shuttingDown, generatingNotesID == nil, let id = notesQueue.first else { return }
+        notesQueue.removeFirst()
+        guard let (record, service) = pendingNotes.removeValue(forKey: id) else { return }
+        generateNotes(record, service: service, automatic: true)
+    }
+
+    func generateNotes(_ record: NativeMeeting, template: MeetingNoteTemplate = .general, service: LocalNotes? = nil, automatic: Bool = false) {
         guard generatingNotesID == nil, !record.segments.isEmpty, !shuttingDown else { return }
         generatingNotesID = record.id
         notesWork = Task {
-            do {
-                let notes = try await (service ?? LocalNotes(template: template)).notes(from: record.transcript)
-                try Task.checkCancellation()
-                let edits = LibraryEdits(root: directory.appendingPathComponent("native-library-edits"))
-                try await edits.update(meetingID: "native:" + record.id.uuidString, generatedNotes: notes)
-            } catch {
-                if !(error is CancellationError) { self.error = error.localizedDescription }
+            defer {
+                draftVersion += 1
+                generatingNotesID = nil
+                nextSummary()
             }
-            generatingNotesID = nil
-            await refresh()
+            do {
+                let edits = LibraryEdits(root: directory.appendingPathComponent("native-library-edits"))
+                let key = "native:" + record.id.uuidString
+                let before = try await edits.read(meetingID: key)
+                if automatic && !(before.generatedNotes ?? "").isEmpty { return }
+                let source = await Task.detached(priority: .utility) { before.transcript ?? record.transcript }.value
+                try Task.checkCancellation()
+                let generator = service ?? LocalNotes(template: template)
+                let notes = try await Self.generateWhenAvailable(generator, source: source, automatic: automatic)
+                try Task.checkCancellation()
+                if automatic {
+                    _ = try await edits.saveAutomaticDraft(meetingID: key, expected: before, notes: notes)
+                } else {
+                    try await edits.update(meetingID: key, generatedNotes: notes)
+                }
+            } catch {
+                if !Task.isCancelled {
+                    self.error = "Couldn’t summarize “" + record.title + "”. Your transcript is saved. Check Ollama and try again."
+                }
+            }
         }
     }
+    private static func generateWhenAvailable(_ service: LocalNotes, source: String, automatic: Bool) async throws -> String {
+        var attempts = 0
+        while true {
+            try Task.checkCancellation()
+            do { return try await service.notes(from: source) }
+            catch {
+                guard automatic, attempts < 12,
+                      error is LocalModelRequests.Busy || error is LocalModelRequests.Preempted else { throw error }
+                attempts += 1
+                try await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
     func cancelNotes() { notesWork?.cancel() }
     func edit(_ record: NativeMeeting, title: String? = nil, notes: String? = nil, questions: String? = nil) async {
         do { _ = try await store.edit(id: record.id, title: title, notes: notes, questions: questions); await refresh() }
@@ -309,6 +361,9 @@ final class NativeMeetingModel: ObservableObject {
             error = "Stop this meeting before deleting it."
             return false
         }
+        if generatingNotesID == record.id { notesWork?.cancel(); await notesWork?.value }
+        notesQueue.removeAll { $0 == record.id }
+        pendingNotes[record.id] = nil
         pendingIDs.removeAll { $0 == record.id }
         do {
             try await store.remove(id: record.id)

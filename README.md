@@ -14,11 +14,11 @@ If streaming fails, Lillo can still transcribe the saved audio.
 
 ## Meeting notes
 
-I can search past conversations, open the transcript and ask a question about what we decided. Here’s the sample design review from the landing page.
+When a supported call app or browser uses the microphone, Lillo can [ask me to record](sources/lillonative/call-prompt.swift). I decide whether to start. When I stop, Lillo finishes the transcript and queues a [local summary](sources/lillonative/native-meeting-model.swift) using Ollama. My own notes stay separate.
+
+Here’s a sample design review from the earlier interface on the landing page.
 
 ![Lillo’s meeting workspace with a sample design review, personal notes and a question about what will ship](docs/workspace-dark.webp)
-
-The site shows the earlier interface. The SwiftUI rebuild has its own [meeting views](sources/lillonative/native-meeting-views.swift) and [question handling](sources/lillonative/native-meeting-questions.swift).
 
 ## Build on macOS
 

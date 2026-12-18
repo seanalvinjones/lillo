@@ -34,6 +34,8 @@ enum DocumentationTopic: String, CaseIterable, Identifiable {
             ("No extra paste state", "Shortcut dictation attempts paste once after saving. There is no Ready or Click to paste state. If the editor does not accept the paste, use Copy last transcription."),
             ("Output preferences", "Advanced → Output can restore your previous clipboard or keep the dictation there, add a trailing space, and optionally press Enter, Control + Enter or Command + Enter after pasting. Leave automatic submission off if you want to review before sending. A pending submit is cancelled if another app is focused or a new dictation starts.")]
         case .meetings: [
+            ("Call prompts", "When a supported call app or browser uses your mic, Lillo can ask to record. A prompt does not start recording. Get consent, then choose Start recording. Stop it yourself when the meeting ends."),
+            ("Automatic summaries", "After transcription, Lillo uses Ollama on your Mac to draft a summary, decisions, action items and open questions. Open the meeting to read it. You can disable prompts or summaries in Meetings."),
             ("Start and stop", "Use Record meeting in the toolbar, the menu bar or your configured meeting shortcut. Stopping finalizes the original audio before transcription."),
             ("Saved as it progresses", "Transcript sections are saved as they finish. Pause transcription keeps audio and completed sections for Resume transcription."),
             ("Review meetings", "Edit titles and transcripts inline. Use the chevron to expand a meeting or the trash button to remove it."),

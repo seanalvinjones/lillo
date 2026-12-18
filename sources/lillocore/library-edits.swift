@@ -51,6 +51,15 @@ public actor LibraryEdits {
         }
         return (result, unreadable)
     }
+    public func saveAutomaticDraft(meetingID: String, expected: LibraryMeetingEdit, notes: String) throws -> Bool {
+        Self.writeLock.lock(); defer { Self.writeLock.unlock() }
+        let current = try read(meetingID: meetingID)
+        guard current.transcript == expected.transcript, current.removed != true,
+              (current.generatedNotes ?? "").isEmpty else { return false }
+        try update(meetingID: meetingID, generatedNotes: notes)
+        return true
+    }
+
     @discardableResult
     public func update(meetingID: String, title: String? = nil, notes: String? = nil, questions: String? = nil, generatedNotes: String? = nil, transcript: String? = nil, speakerNames: [String: String]? = nil, removed: Bool? = nil) throws -> LibraryMeetingEdit {
         Self.writeLock.lock(); defer { Self.writeLock.unlock() }
