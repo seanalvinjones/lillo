@@ -200,6 +200,11 @@ final class NativeRecordingModel: ObservableObject {
         }
     }
 
+    func showIdleLill() {
+        guard phase == .idle, !closing, runtime.presentation == nil else { return }
+        overlay("idle")
+    }
+
     private func overlay(_ phase: String) {
         if let presentation = runtime.presentation { presentation(phase); return }
         Self.overlayOwner = self
@@ -395,6 +400,7 @@ final class NativeRecordingModel: ObservableObject {
 
     private func hideOverlay() {
         if let presentation = runtime.presentation { presentation("hidden") }
+        else if !closing && overlayConfigured { overlay("idle") }
         else { lilloNativeOverlayHide() }
     }
 
