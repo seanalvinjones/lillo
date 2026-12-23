@@ -89,13 +89,13 @@ struct MeetingQuestionsView: View {
                     }
                 }.buttonStyle(NativeBorderlessButtonStyle())
                 NativeDivider()
-                if let error = model.error { Text(error).font(NativeTypography.body(13)).foregroundStyle(.orange).textSelection(.enabled) }
+                if let error = model.error { Text(error).font(NativeTypography.detail).foregroundStyle(.orange).textSelection(.enabled) }
                 ForEach(model.entries.reversed()) { entry in
                     VStack(alignment: .leading, spacing: 9) {
-                        Text(entry.question).font(NativeTypography.body(14, weight: .medium))
+                        Text(entry.question).font(NativeTypography.body())
                         Text(entry.answer.text).textSelection(.enabled)
                         ForEach(Array(entry.answer.quotes.enumerated()), id: \.offset) { _, quote in
-                            Text("“\(quote)”").font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary).textSelection(.enabled)
+                            Text("“\(quote)”").font(NativeTypography.detail).foregroundStyle(.lilloSecondary).textSelection(.enabled)
                                 .padding(.leading, 12)
                                 .overlay(alignment: .leading) { Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 2) }
                         }

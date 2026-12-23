@@ -1,9 +1,38 @@
 import Foundation
+import Combine
 import LilloCore
 import LilloOverlay
 
 @MainActor
-final class NativeOverlayPlacement {
+final class NativeOverlayPlacement: ObservableObject {
+    @Published private(set) var point: CGPoint?
+    private let relativeKey = "nativeLillRelativePosition"
+    func adjust(_ value: CGPoint) {
+        guard value.x.isFinite, value.y.isFinite else { return }
+        point = value
+        defaults.set(["x": value.x, "y": value.y], forKey: relativeKey)
+        lilloSetRelativePosition(point)
+    }
+
+    func restoreDefault() {
+        if let saved = defaults.dictionary(forKey: relativeKey) as? [String: Double],
+           let x = saved["x"], let y = saved["y"], x.isFinite, y.isFinite {
+            adjust(CGPoint(x: x, y: y))
+        } else {
+            apply()
+        }
+    }
+    func saveDragged(x: Double, y: Double) {
+        save(x: x, y: y)
+        if let position = lilloRelativePosition(x: x, y: y) { adjust(position) }
+    }
+    func resetDefault() {
+        point = nil
+        defaults.removeObject(forKey: relativeKey)
+        reset()
+        lilloSetRelativePosition(nil)
+    }
+
     static let shared = NativeOverlayPlacement(defaults: .standard,
         legacy: try? Data(contentsOf: LibraryStore.productionDirectory.appendingPathComponent("settings_store.json")),
         restore: { lilloNativeOverlayRestorePosition($0, $1) },

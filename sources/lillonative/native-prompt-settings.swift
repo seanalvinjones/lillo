@@ -12,23 +12,22 @@ struct NativePromptSettings: View {
     var body: some View {
         NativeSettingsGroup(title: "Prompts") {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Selected prompt").font(NativeTypography.body(14, weight: .medium))
+                Text("Selected prompt").font(NativeTypography.body())
                 HStack {
                     NativeChoice(title: "Selected prompt", selection: Binding(get: { selected?.id ?? "" }, set: { id in
                         var value = model.preferences
                         value.selectedPolishingPromptID = id
                         Task { await model.save(value); resetDraft() }
-                    }), options: model.preferences.availablePrompts.map { ($0.id, $0.name) })
+                    }), options: model.preferences.availablePrompts.map { ($0.id, $0.name) }, expand: true)
                         .disabled(creating || model.saving || model.preferences.availablePrompts.isEmpty)
-                    Spacer(minLength: 0)
                     Button("Create new") { creating = true; name = ""; instructions = "" }.disabled(creating || model.saving)
                 }
                 if creating || selected != nil {
-                    Text("Prompt name").font(NativeTypography.body(13, weight: .medium))
+                    Text("Prompt name").font(NativeTypography.detail)
                     TextField("Name your prompt", text: $name).textFieldStyle(.plain)
                         .accessibilityLabel("Prompt name")
                     NativeDivider()
-                    Text("Instructions").font(NativeTypography.body(13, weight: .medium))
+                    Text("Instructions").font(NativeTypography.detail)
                     NativeCanvasEditor(text: $instructions).frame(height: 140).accessibilityLabel("Prompt instructions")
                     NativeDivider()
                     Text("Dictation is supplied with these instructions. Return only the text you want pasted.")

@@ -28,12 +28,13 @@ public actor HistoryEdits {
         guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
         return try JSONDecoder().decode([String: HistoryEdit].self, from: Data(contentsOf: file))
     }
-    public func update(id: String, favourite: Bool? = nil, removed: Bool? = nil, transcript: String? = nil) throws -> [String: HistoryEdit] {
+    public func update(id: String, favourite: Bool? = nil, removed: Bool? = nil, transcript: String? = nil, onlyIfMissing: Bool = false) throws -> [String: HistoryEdit] {
         guard id.hasPrefix("native:") || id.hasPrefix("legacy:"), id.count <= 100 else { throw CocoaError(.validationMissingMandatoryProperty) }
         Self.lock.lock(); defer { Self.lock.unlock() }
         try Task.checkCancellation()
         var all = try read()
         var entry = all[id] ?? HistoryEdit()
+        if onlyIfMissing && (entry.removed || entry.transcript != nil) { return all }
         if let favourite { entry.favourite = favourite }
         if let removed { entry.removed = removed }
         if let transcript { entry.transcript = transcript }

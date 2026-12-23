@@ -6,7 +6,21 @@ I built Lillo for the Mac so I could dictate into the app I’m working in and c
 
 [Watch the demo on Lillo’s site](https://darkgoldenrod-dunlin-324840.hostingersite.com/). It uses scripted speech.
 
+[Getting started](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/) · [Dictation](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=dictation) · [Meetings](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=meetings)
+
 ## Dictation
+
+Hold **Fn** while you speak and release it to paste. For a longer thought, double-tap **Fn** and press it again when you’re done. You can change the shortcut in General.
+
+I often change my mind halfway through a sentence. With polishing on, Lillo asks the model to keep the correction and the rest of the sentence.
+
+> Send the deck to Sam, oh actually never mind, I mean Maya, before lunch.
+
+The result I got with a local model was “Send the deck to Maya before lunch.” Results vary by model and prompt. If polishing times out, Lillo keeps the unpolished text.
+
+![Practice dictation during setup](docs/practice.png)
+
+## How a recording reaches the cursor
 
 If I cancel a recording and start again, I don’t want the first transcript showing up in the middle of my next sentence. The [recording controller](sources/lillonative/native-recording.swift) gives each recording an ID and checks it before pasting. Cancelling clears that ID.
 
@@ -16,11 +30,19 @@ If streaming fails, Lillo can still transcribe the saved audio.
 
 When a supported call app or browser uses the microphone, Lillo can [ask me to record](sources/lillonative/call-prompt.swift). I decide whether to start. When I stop, Lillo finishes the transcript and queues a [local summary](sources/lillonative/native-meeting-model.swift) using Ollama. My own notes stay separate.
 
-Here’s a sample design review from the earlier interface on the landing page.
+![A sample meeting with a summary and next steps](docs/meetings.png)
 
-![Lillo’s meeting workspace with a sample design review, personal notes and a question about what will ship](docs/workspace-dark.webp)
+## Connect an assistant
 
-## Build on macOS
+The [read-only MCP server](mcp/lillo.py) lets an assistant search completed meetings and dictations, then read a transcript or summary. This copy reads only the portfolio library. To try it, configure your client to run the following command with an absolute path.
+
+```sh
+/usr/bin/python3 -I /absolute/path/to/lillo/mcp/lillo.py
+```
+
+The server runs locally. The client may send text to its provider. The installed app’s one-click connection helper is separate from this preview.
+
+## Build the source preview on macOS
 
 This preview builds the native interface and core logic. Live dictation requires separate speech workers and model files. The signed app bundle isn’t included.
 
@@ -32,7 +54,7 @@ export LILLO_SQLITE_LIB_DIR="$(brew --prefix sqlite)/lib"
 bash scripts/swift-native.sh build --jobs 2
 ```
 
-The build script prefers Homebrew Swift and the macOS 26 SDK when available. If your macOS 27 SDK is missing the SwiftUI State macro plugin, set `LILLO_SDK_PATH` to the path of a macOS 26 SDK.
+The built executable is in `.build/debug/LilloNative`. The build script prefers Homebrew Swift and the macOS 26 SDK when available. If your macOS 27 SDK is missing the SwiftUI State macro plugin, set `LILLO_SDK_PATH` to the path of a macOS 26 SDK.
 
 ## Where the data goes
 
@@ -42,6 +64,9 @@ The preview uses `~/Library/Application Support/ca.theliminals.lillo.portfolio`.
 
 ## Credits
 
-[Handy](notices/handy.txt) by CJ Pais was the starting point for the earlier app. The sidebar uses [Lucide icons](notices/lucide.txt), including artwork derived from Feather. [Inter](sources/lillonative/resources/inter-ofl.txt) and [Corben](sources/lillonative/resources/corben-ofl.txt) ship under the SIL Open Font License. [SQLite](https://www.sqlite.org/copyright.html) is linked locally.
+- [Handy](notices/handy.txt) by CJ Pais was the starting point for the earlier app.
+- [LT Museum Light](sources/lillonative/resources/lt-museum-license.txt) by LyonsType is used for headings and the Lillo wordmark. [Inter](sources/lillonative/resources/inter-ofl.txt) is used for body text and controls. Both are licensed under the SIL Open Font License 1.1. The earlier [Corben](sources/lillonative/resources/corben-ofl.txt) files retain their own notice.
+- The sidebar uses [Lucide](notices/lucide.txt), including artwork derived from Feather. The [MCP symbol](https://github.com/modelcontextprotocol/docs) is credited to [Anthropic and contributors](notices/mcp.txt).
+- [SQLite](https://www.sqlite.org/copyright.html) is linked locally.
 
 The third-party notices apply to their respective work. No license is included for the original Lillo code, branding or station artwork.

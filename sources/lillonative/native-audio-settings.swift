@@ -1,3 +1,4 @@
+import CoreAudio
 import SwiftUI
 import LilloCore
 
@@ -6,6 +7,38 @@ final class NativeAudioSettings: ObservableObject {
     static let shared = NativeAudioSettings()
     private let defaults: UserDefaults
     @Published var inputUID: String { didSet { defaults.set(inputUID, forKey: "nativeAudioInputUID") } }
+    @Published private var automatic: Bool
+    private var recentInputs: [String] = []
+    private var types: [String: UInt32] = [:]
+    var selection: String {
+        get { automatic ? "lillo:auto" : inputUID }
+        set {
+            automatic = newValue == "lillo:auto"
+            defaults.set(automatic, forKey: "lilloAutoMic")
+            if !automatic { inputUID = newValue }
+        }
+    }
+    static func preferred(_ devices: [AudioInput], types: [String: UInt32], recent: [String], preferred: String, system: AudioDeviceID?) -> AudioInput? {
+        let hardware = devices.filter { device in
+            let type = types[device.id]
+            return [kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeBluetooth,
+                    kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeThunderbolt].contains(where: { $0 == type })
+                || (type == kAudioDeviceTransportTypeBuiltIn && device.name.localizedCaseInsensitiveContains("external"))
+        }
+        for id in recent + [preferred] {
+            if let item = hardware.first(where: { $0.id == id }) { return item }
+        }
+        return hardware.first(where: { $0.deviceID == system }) ?? hardware.first ??
+            devices.first(where: { types[$0.id] == kAudioDeviceTransportTypeBuiltIn })
+    }
+    var autoDevice: AudioInput? { Self.preferred(inputs, types: types, recent: recentInputs, preferred: inputUID, system: defaultInputID) }
+    var recordingUID: String { automatic ? (autoDevice?.id ?? "") : inputUID }
+    private func transport(_ id: AudioDeviceID) -> UInt32 {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0, size: UInt32 = 4
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else { return 0 }
+        return value
+    }
     @Published var inputs: [AudioInput] = []
     @Published var outputs: [AudioDeviceInfo] = []
     @Published var sound: SoundPreferences {
@@ -25,6 +58,7 @@ final class NativeAudioSettings: ObservableObject {
          availableInputs: @escaping () throws -> [AudioInput] = { try AudioInputs.available() },
          availableOutputs: @escaping () throws -> [AudioDeviceInfo] = { try AudioOutputs.available() }) {
         self.defaults = defaults
+        automatic = defaults.object(forKey: "lilloAutoMic") as? Bool ?? true
         self.availableInputs = availableInputs
         self.availableOutputs = availableOutputs
         let legacy = try? Data(contentsOf: directory.appendingPathComponent("settings_store.json"))
@@ -46,9 +80,66 @@ final class NativeAudioSettings: ObservableObject {
         inputUID = input ?? ""
     }
 
+    @Published private(set) var defaultInputID: AudioDeviceID?
+    private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private var pendingScan: Task<Void, Never>?
+    var observingInputs: Bool { listeners.count == 2 }
+
+    var inputOptions: [(String, String)] {
+        let system = inputs.first { $0.deviceID == defaultInputID }
+        let systemLabel = system.map { "System Default · " + $0.name } ?? "System Default"
+        let autoLabel = "Automatic · " + (autoDevice?.name ?? system?.name ?? "System Default")
+        var choices = [("lillo:auto", autoLabel), ("", systemLabel)] + inputs.map { ($0.id, $0.name) }
+        if !automatic && !inputUID.isEmpty && !inputs.contains(where: { $0.id == inputUID }) {
+            let fallback = try? AudioInputs.usableInput(inputUID, available: inputs, defaultID: defaultInputID)
+            choices.append((inputUID, fallback.map { "Disconnected · Using " + $0.name } ?? "Microphone disconnected"))
+        }
+        return choices
+    }
+
+    func startMonitoring() {
+        guard listeners.isEmpty else { return }
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                      mElement: kAudioObjectPropertyElementMain)
+            let callback: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                Task { @MainActor in self?.scheduleScan() }
+            }
+            if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, callback) == noErr {
+                listeners.append((address, callback))
+            }
+        }
+        refresh()
+    }
+
+    func scheduleScan() {
+        pendingScan?.cancel()
+        pendingScan = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            self?.refresh()
+        }
+    }
+
+    func stopMonitoring() {
+        pendingScan?.cancel()
+        for (var address, callback) in listeners {
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, callback)
+        }
+        listeners.removeAll()
+    }
+
     func refresh() {
+        defaultInputID = try? AudioInputs.defaultInputDevice()
         do {
-            inputs = try availableInputs(); outputs = try availableOutputs(); error = nil
+            let found = try availableInputs()
+            let old = Set(inputs.map(\.id))
+            let current = Set(found.map(\.id))
+            recentInputs.removeAll { !current.contains($0) }
+            if !old.isEmpty { recentInputs.insert(contentsOf: found.map(\.id).filter { !old.contains($0) }, at: 0) }
+            types = Dictionary(found.map { ($0.id, transport($0.deviceID)) }, uniquingKeysWith: { first, _ in first })
+            inputs = found
+            outputs = try availableOutputs()
+            error = nil
             if inputUID.hasPrefix("unavailable:"), let input = inputs.first(where: { $0.name == String(inputUID.dropFirst(12)) }) {
                 inputUID = input.id
             }
@@ -61,11 +152,6 @@ final class NativeAudioSettings: ObservableObject {
 struct NativeAudioSettingsView: View {
     @ObservedObject private var settings = NativeAudioSettings.shared
     @State private var refreshing = false
-    private var inputOptions: [(String, String)] {
-        var choices = [("", "Default")] + settings.inputs.map { ($0.id, $0.name) }
-        if !choices.contains(where: { $0.0 == settings.inputUID }) { choices.append((settings.inputUID, "Selected microphone unavailable · using available input")) }
-        return choices
-    }
     private var outputOptions: [(String, String)] {
         var choices = [("", "Default")] + settings.outputs.map { ($0.id, $0.name) }
         if !choices.contains(where: { $0.0 == settings.sound.output }) { choices.append((settings.sound.output, "Selected output unavailable")) }
@@ -73,8 +159,8 @@ struct NativeAudioSettingsView: View {
     }
     var body: some View {
         NativeSettingsGroup(title: "Sound") {
-            NativeSettingRow(title: "Microphone", description: "Choose the microphone used for dictation and meetings.") {
-                NativeChoice(title: "Microphone", selection: $settings.inputUID, options: inputOptions)
+            NativeSettingRow(title: "Microphone", description: "Automatic prefers a connected headset or USB mic for the next recording.") {
+                NativeChoice(title: "Microphone", selection: $settings.selection, options: settings.inputOptions)
             }
             NativeDivider()
             NativeSettingRow(title: "Mute while recording") {
@@ -97,7 +183,7 @@ struct NativeAudioSettingsView: View {
             NativeDivider()
             NativePercentageRow(title: "Volume", value: $settings.sound.volume).padding(.horizontal, 16).disabled(!settings.sound.feedback)
         }.onAppear { settings.refresh() }
-        HStack { Spacer()
+        HStack {
             Button {
                 guard !refreshing else { return }
                 refreshing = true
@@ -114,7 +200,8 @@ struct NativeAudioSettingsView: View {
                 }
             }.buttonStyle(NativeBorderlessButtonStyle()).disabled(refreshing).opacity(refreshing ? 0.52 : 1)
                 .animation(.easeOut(duration: 0.16), value: refreshing)
-        }
-        if let error = settings.error { Text(error).font(NativeTypography.body(13)).foregroundStyle(.red) }
+            Spacer()
+        }.padding(.top, -18)
+        if let error = settings.error { Text(error).font(NativeTypography.detail).foregroundStyle(.red) }
     }
 }

@@ -102,12 +102,13 @@ final class NativeMeetingModel: ObservableObject {
         startingID = id
         let directory = self.directory.appendingPathComponent("native-meetings/" + id.uuidString)
         var record = NativeMeeting(id: id, directory: directory, title: Self.recordingTitle(title))
+        record.needsTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
         do {
             try Task.checkCancellation()
             try await store.save(record)
             await refresh()
             try Task.checkCancellation()
-            try await capture.start(directory: directory, inputUID: NativeAudioSettings.shared.inputUID)
+            try await capture.start(directory: directory, inputUID: NativeAudioSettings.shared.recordingUID)
             if shuttingDown || Task.isCancelled {
                 _ = try? await capture.stop()
                 record.status = .interrupted
@@ -326,9 +327,16 @@ final class NativeMeetingModel: ObservableObject {
                 let notes = try await Self.generateWhenAvailable(generator, source: source, automatic: automatic)
                 try Task.checkCancellation()
                 if automatic {
-                    _ = try await edits.saveAutomaticDraft(meetingID: key, expected: before, notes: notes)
+                    guard try await edits.saveAutomaticDraft(meetingID: key, expected: before, notes: notes) else { return }
                 } else {
                     try await edits.update(meetingID: key, generatedNotes: notes)
+                }
+                // A title is optional. A failed or interrupted request leaves the saved recap intact.
+                if record.needsTitle == true, !Task.isCancelled,
+                   let suggestion = try? await LocalNotes(titleOnly: true).notes(from: String(notes.prefix(2400))),
+                   !Task.isCancelled,
+                   (try? await store.applyTitle(id: record.id, expected: record.title, suggestion: suggestion)) == true {
+                    await refresh()
                 }
             } catch {
                 if !Task.isCancelled {

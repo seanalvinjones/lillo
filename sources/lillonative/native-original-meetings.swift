@@ -7,12 +7,12 @@ struct OriginalMeetingRow: View {
     @State private var title = ""
     @FocusState private var editing: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 12) {
             TextField("Meeting title", text: $title).textFieldStyle(.plain).focused($editing)
                 .lilloTrailingTextFade()
                 .onSubmit { save() }
                 .accessibilityHint("Edit the meeting title inline")
-            Text("\(record.segmentCount) transcript segments").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+            Text(String(record.createdAt.prefix(10))).font(NativeTypography.caption).fixedSize().foregroundStyle(.lilloSecondary)
         }.padding(.vertical, 5).contentShape(Rectangle())
             .onAppear { title = model.title(record) }
             .onChange(of: model.title(record)) { _, value in if !editing { title = value } }
@@ -36,7 +36,6 @@ struct OriginalMeetingDetail: View {
             if let folder = record.folder {
                 Button("Show recordings", systemImage: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) }.buttonStyle(NativeBorderlessButtonStyle())
             }
-            Text("Edits are saved in the native workspace. Original meeting files remain unchanged.").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
             NativeDivider()
             if model.loadingTranscript || model.loadedMeetingID != record.id {
                 ProgressView("Loading meeting")
@@ -64,7 +63,7 @@ struct OriginalMeetingDetailHeader: View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             TextField("Meeting title", text: $title)
                 .textFieldStyle(.plain)
-                .font(NativeTypography.heading(24))
+                .font(NativeTypography.section)
                 .lilloTrailingTextFade()
                 .focused($editing)
                 .onSubmit { save() }

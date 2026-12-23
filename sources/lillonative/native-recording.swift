@@ -8,7 +8,7 @@ final class NativeRecordingModel: ObservableObject {
     static let shared = NativeRecordingModel()
     private static weak var overlayOwner: NativeRecordingModel?
     enum Phase { case idle, listening, transcribing, polishing }
-    @Published var phase: Phase = .idle
+    @Published var phase: Phase = .idle { didSet { applyPendingShortcutChanges() } }
     @Published var text = ""
     @Published var error: String?
     @Published var recordingURL: URL?
@@ -20,6 +20,37 @@ final class NativeRecordingModel: ObservableObject {
     enum ShortcutTarget { case dictation, skip, meeting, cancel }
     @Published private(set) var editingShortcut: ShortcutTarget?
     private var resumeShortcutsAfterEditing = false
+    @Published private(set) var pendingShortcut: ShortcutTarget?
+    private var pendingReset: String?
+
+    func requestShortcutEdit(_ target: ShortcutTarget, reset: String? = nil) {
+        guard !closing else { return }
+        if phase != .idle || isStarting {
+            pendingShortcut = target
+            pendingReset = reset
+            return
+        }
+        beginShortcutEdit(target)
+        if let reset { finishShortcutEdit(reset) }
+    }
+
+    func cancelShortcutEdit() {
+        pendingShortcut = nil
+        pendingReset = nil
+        finishShortcutEdit(nil)
+    }
+
+    // Keep the binding that started this recording active until it finishes.
+    private func applyPendingShortcutChanges() {
+        guard !closing, phase == .idle, !isStarting else { return }
+        shortcuts.holdToTalk = holdToTalk
+        guard let target = pendingShortcut else { return }
+        let reset = pendingReset
+        pendingShortcut = nil
+        pendingReset = nil
+        requestShortcutEdit(target, reset: reset)
+    }
+
     func beginShortcutEdit(_ target: ShortcutTarget) {
         guard phase == .idle, !isStarting, !closing else { return }
         if editingShortcut == nil { resumeShortcutsAfterEditing = shortcutsEnabled }
@@ -56,7 +87,7 @@ final class NativeRecordingModel: ObservableObject {
     }
     @Published var holdToTalk = true {
         didSet {
-            shortcuts.holdToTalk = holdToTalk
+            if phase == .idle && !isStarting { shortcuts.holdToTalk = holdToTalk }
             runtime.defaults.set(holdToTalk, forKey: "nativeHoldToTalk")
         }
     }
@@ -83,8 +114,7 @@ final class NativeRecordingModel: ObservableObject {
     private var directory: URL?
     private var raw = ""
     private var polishInput = ""
-    private var destinationAppID: String?
-    private var requestingPermission = false
+    @Published private var requestingPermission = false { didSet { applyPendingShortcutChanges() } }
     var isStarting: Bool { requestingPermission }
     private var warming: Task<Void, any Error>?
     private var polishWarming: Task<Void, Never>?
@@ -121,6 +151,12 @@ final class NativeRecordingModel: ObservableObject {
             }
         }
         shortcuts.onStop = { [weak self] in self?.stop() }
+        shortcuts.onCopy = { [weak self] kind in
+            Task {
+                do { try await NativeCopyCommands.shared.copy(kind) }
+                catch { self?.error = error.localizedDescription }
+            }
+        }
         shortcuts.onMeeting = { Task { await NativeMeetingModel.shared.toggle() } }
         shortcuts.onSkip = { [weak self] in
             guard let self, self.phase == .polishing || self.phase == .transcribing else { return false }
@@ -194,7 +230,6 @@ final class NativeRecordingModel: ObservableObject {
                 // Disabled cleanup never loads its model. Preparation is not
                 // awaited by capture, final recognition, skip or paste.
                 guard let preferences = try? await runtime.preferences(), preferences.polishingEnabled || forcePolishing else { return }
-                if let appID = destinationAppID, preferences.styles[appID] == .verbatim { return }
                 try? await runtime.warmPolish()
             }
         }
@@ -211,18 +246,19 @@ final class NativeRecordingModel: ObservableObject {
         if !overlayConfigured {
             lilloNativeOverlayCreate()
             refreshAppearance()
-            NativeOverlayPlacement.shared.apply()
+            NativeOverlayPlacement.shared.restoreDefault()
             overlayConfigured = true
         }
         lilloNativeOverlaySetCallbacks({ Task { @MainActor in NativeRecordingModel.overlayOwner?.cancel() } },
-            { x, y in Task { @MainActor in NativeOverlayPlacement.shared.save(x: x, y: y) } },
-            { Task { @MainActor in NativeOverlayPlacement.shared.reset() } })
+            { x, y in Task { @MainActor in NativeOverlayPlacement.shared.saveDragged(x: x, y: y) } },
+            { Task { @MainActor in NativeOverlayPlacement.shared.resetDefault() } })
         phase.withCString { lilloNativeOverlayShow($0) }
     }
 
     func refreshAppearance() {
         guard runtime.presentation == nil else { return }
         let appearance = NativeAppearance.shared
+        lilloNativeOverlaySetScale(appearance.lillScale / 100)
         lilloNativeOverlaySetStyle(appearance.lillValue(.width), appearance.lillValue(.recordingHeight),
             appearance.lillValue(.processingHeight), appearance.lillOpacity / 100,
             appearance.lillValue(.blur), appearance.lillValue(.glassFill), appearance.lillValue(.rimHighlight))
@@ -239,7 +275,6 @@ final class NativeRecordingModel: ObservableObject {
         recordID = token; created = Date()
         self.automaticallyPaste = automaticallyPaste
         self.forcePolishing = forcePolishing
-        destinationAppID = runtime.frontmostApp()
         skipRequested = false
         await runtime.requestPermission()
         guard operation == token, !Task.isCancelled else { return }
@@ -333,7 +368,6 @@ final class NativeRecordingModel: ObservableObject {
                     var preferences = WritingPreferences()
                     do {
                         preferences = try await preferenceRead.value
-                        // Per-recording override only. Exact snippets/verbatim still win.
                         if forcePolishing { preferences.polishingEnabled = true }
                     }
                     catch {
@@ -341,16 +375,16 @@ final class NativeRecordingModel: ObservableObject {
                         self.error = "Custom writing preferences are unavailable; original text is retained. \(error.localizedDescription)"
                     }
                     try Task.checkCancellation()
-                    let settings = preferences, appID = destinationAppID
-                    let plan = await Task.detached(priority: .userInitiated) { settings.prepare(recognized, appID: appID) }.value
+                    let settings = preferences
+                    let plan = await Task.detached(priority: .userInitiated) { settings.prepare(recognized) }.value
                     guard operation == token, !Task.isCancelled else { return }
                     polishInput = plan.text
                     if skipRequested || plan.bypassPolishing { try await finish(plan.text, directory: directory, token: token); return }
                     phase = .polishing
                     let result: String
                     if let configuredPolish = runtime.configuredPolish {
-                        result = try await configuredPolish(plan.text, plan.style, settings)
-                    } else { result = try await runtime.polish(plan.text, plan.style) }
+                        result = try await configuredPolish(plan.text, settings)
+                    } else { result = try await runtime.polish(plan.text) }
                     guard operation == token else { return }
                     try await finish(result, directory: directory, token: token)
                 } catch {
@@ -485,15 +519,17 @@ struct NativeRecordingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
-                Text("Native dictation").font(.title2.weight(.semibold))
+                Text("Native Dictation").font(NativeTypography.section)
                 Spacer()
                 Button("Done") { dismiss() }.disabled(model.phase != .idle)
             }
-            Text("Local \(models.selected.label) transcription and cleanup. Shortcut dictation pastes once into your current app; your transcript is also saved.").foregroundStyle(.lilloSecondary).font(NativeTypography.body(13))
+            Text("Local \(models.selected.label) transcription and cleanup. Shortcut dictation pastes once into your current app; your transcript is also saved.").foregroundStyle(.lilloSecondary).font(NativeTypography.detail)
             HStack {
                 Text("Dictation shortcut").foregroundStyle(.lilloSecondary)
-                TextField("fn", text: $model.shortcutLabel).frame(width: 140).disabled(model.shortcutsEnabled)
-                Button(model.shortcutsEnabled ? "Disable shortcuts" : "Enable shortcuts") { model.toggleShortcuts() }
+                NativeShortcutEditor(recording: model, title: "Dictation shortcut", text: model.shortcutLabel, target: .dictation)
+                if model.editingShortcut == nil {
+                    Button(model.shortcutsEnabled ? "Disable shortcuts" : "Enable shortcuts") { model.toggleShortcuts() }
+                }
             }
             HStack(spacing: 12) {
                 if model.phase == .idle {
@@ -509,7 +545,7 @@ struct NativeRecordingView: View {
                 if model.phase != .idle { Button("Cancel", role: .cancel) { model.cancel() } }
                 Spacer()
             }
-            if let error = model.error { Text(error).foregroundStyle(.red).font(NativeTypography.body(13)).textSelection(.enabled) }
+            if let error = model.error { Text(error).foregroundStyle(.red).font(NativeTypography.detail).textSelection(.enabled) }
             ScrollView {
                 Text(model.text.isEmpty ? "Your transcription will appear here." : model.text)
                     .foregroundStyle(model.text.isEmpty ? .secondary : .primary).textSelection(.enabled)

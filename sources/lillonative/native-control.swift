@@ -153,6 +153,8 @@ final class NativeControlHost {
              "streaming_available": NativeStreamingDictation.shared.available,
              "streaming_fallback": NativeStreamingDictation.shared.lastFallback ?? "",
              "paste_attempt": NativePaste.lastAttempt,
+             "audio_input_count": NativeAudioSettings.shared.inputs.count,
+             "audio_input_monitoring": NativeAudioSettings.shared.observingInputs,
              "overlay": Self.overlayDiagnostics,
              "meeting_recording": NativeMeetingModel.shared.activeID != nil,
              "meeting_processing": NativeMeetingModel.shared.processingID != nil]

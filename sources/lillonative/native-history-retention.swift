@@ -96,11 +96,11 @@ struct NativeHistoryRetentionView: View {
     @ObservedObject private var model = NativeHistoryRetentionSettings.shared
     var body: some View {
         NativeSettingsGroup(title: "History") {
-            NativeSettingRow(title: "History Limit", description: "Number of unsaved recordings retained when Keep latest is selected. Saved recordings are kept.", descriptionAsHelp: true) {
+            NativeSettingRow(title: "History Limit", description: "Keep this many recent recordings. Saved recordings are always kept.", descriptionAsHelp: true) {
                 HStack(spacing: 6) {
                     TextField("Entries", value: $model.limit, format: .number).textFieldStyle(.plain)
                         .multilineTextAlignment(.trailing).frame(width: 48).accessibilityLabel("History limit")
-                    Stepper("History limit", value: $model.limit, in: 0...1000).labelsHidden()
+                    Stepper("History limit", value: $model.limit, in: 0...1000).labelsHidden().controlSize(.mini)
                     Text("entries").font(NativeTypography.caption)
                 }
             }

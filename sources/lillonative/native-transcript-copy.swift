@@ -31,7 +31,7 @@ struct NativeTranscriptHeading: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         HStack {
-            Text("Transcript").font(NativeTypography.body(14, weight: .medium))
+            Text("Transcript").font(NativeTypography.body())
             Spacer()
             NativeTranscriptCopyButton(text: transcript, iconOnly: true)
             Button { expanded = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
@@ -49,12 +49,12 @@ struct NativeTranscriptHeading: View {
                 }
                 NativeDivider()
                 ScrollView {
-                    Text(transcript).font(NativeTypography.body(14)).textSelection(.enabled).lineSpacing(6)
+                    Text(transcript).font(NativeTypography.body()).textSelection(.enabled).lineSpacing(6)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 16)
                 }.scrollIndicators(.hidden)
             }.padding(28).frame(minWidth: 560, idealWidth: 680, minHeight: 420, idealHeight: 560)
                 .foregroundStyle(NativePalette.text(scheme))
-                .background(scheme == .dark ? Color(red: 16/255, green: 16/255, blue: 16/255) : Color(red: 1, green: 247/255, blue: 242/255))
+                .background(NativePalette.background(scheme))
         }
     }
 }

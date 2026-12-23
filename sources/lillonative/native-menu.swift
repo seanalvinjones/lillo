@@ -44,6 +44,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate {
     private var retentionWork: Task<Void, Never>?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NativeAppearance.shared.applyIcon()
+        NativeAudioSettings.shared.startMonitoring()
         callPrompt.start()
         retentionWork = Task { @MainActor in
             while !Task.isCancelled {
@@ -97,16 +98,29 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate {
             await NativeRecordingModel.shared.shutdown()
         }, terminate: { sender.terminate(nil) })
     }
-    func applicationWillTerminate(_ notification: Notification) { callPrompt.stop(); control.stop(); NativeRecordingModel.shared.close() }
+    func applicationWillTerminate(_ notification: Notification) { NativeAudioSettings.shared.stopMonitoring(); callPrompt.stop(); control.stop(); NativeRecordingModel.shared.close() }
 }
 
 struct NativeMenu: View {
+    @ObservedObject private var audio = NativeAudioSettings.shared
     @ObservedObject private var model = NativeRecordingModel.shared
     @ObservedObject private var models = NativeModelSettings.shared
     @ObservedObject private var meetings = NativeMeetingModel.shared
     var body: some View {
         Button("Open Lillo") { NativeMainWindowPresenter.shared.show() }
         SettingsLink { Text("Settings…") }
+        Menu("Microphone") {
+            ForEach(audio.inputOptions, id: \.0) { choice in
+                Button { audio.selection = choice.0 } label: {
+                    if audio.selection == choice.0 { Label(choice.1, systemImage: "checkmark") }
+                    else { Text(choice.1) }
+                }
+            }
+            if !audio.observingInputs {
+                Divider()
+                Button("Refresh Devices") { audio.refresh() }
+            }
+        }
         Menu("AI Model") {
             ForEach(NativeEngines.Model.approved) { choice in
                 Button { Task { await models.select(choice) } } label: {
@@ -116,29 +130,18 @@ struct NativeMenu: View {
             }
         }.disabled(models.preparing != nil)
         Divider()
-        if model.phase == .listening {
-            Button("Stop Dictation") { model.stop() }
-        } else if model.phase == .idle {
-            Button("Start Dictation") { Task { await model.start(automaticallyPaste: true) } }
-        }
-        if model.phase == .polishing || model.phase == .transcribing { Button("Skip Polishing") { model.skip() } }
-        if model.phase != .idle { Button("Cancel Dictation") { model.cancel() } }
-        Button("Copy Last Transcription") {
+        Button("Copy Last Dictation") {
             Task {
                 do { try await NativeCopyCommands.shared.copy(.dictation) }
                 catch { model.error = error.localizedDescription }
             }
-        }
-        Divider()
-        Button(meetings.activeID == nil ? "Start Meeting Recording" : "Stop Meeting Recording") {
-            Task { await meetings.toggle() }
-        }.disabled(meetings.starting || meetings.stopping)
-        Button("Copy Last Meeting Transcript") {
+        }.keyboardShortcut("d", modifiers: [.command, .option, .shift])
+        Button("Copy Last Meeting") {
             Task {
                 do { try await NativeCopyCommands.shared.copy(.meeting) }
                 catch { meetings.error = error.localizedDescription }
             }
-        }
+        }.keyboardShortcut("m", modifiers: [.command, .option, .shift])
         Divider()
         Button("Quit Lillo") { NSApp.terminate(nil) }
     }

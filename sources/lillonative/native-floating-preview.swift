@@ -4,21 +4,32 @@ import LilloOverlay
 
 @MainActor final class NativeFloatingPreview: ObservableObject {
     @Published private(set) var visible = false
+    @Published private(set) var blocked = false
     @Published var phase = "recording"
     private var panel: NSPanel?
     func toggle(appearance: NativeAppearance) {
         if visible { close(); return }
-        guard NativeRecordingModel.shared.phase == .idle, !NativeRecordingModel.shared.isStarting else { return }
-        let panel = NativePreviewPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 140), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false
+        guard NativeRecordingModel.shared.phase == .idle, !NativeRecordingModel.shared.isStarting else { blocked = true; return }
+        blocked = false
+        let panel = NativePreviewPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 72), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
         panel.level = .statusBar; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = false
         panel.contentView = NSHostingView(rootView: FloatingContent(owner: self, appearance: appearance))
-        if let frame = NSScreen.main?.visibleFrame { panel.setFrameOrigin(NSPoint(x: frame.midX - 160, y: frame.minY + 12)) }
+        let pointer = NSEvent.mouseLocation
+        if let frame = (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main)?.visibleFrame {
+            panel.setFrameOrigin(Self.origin(pointer: pointer, screen: frame, size: panel.frame.size))
+        }
         self.panel = panel; visible = true; panel.orderFrontRegardless()
     }
-    func close() { panel?.orderOut(nil); panel?.close(); panel = nil; visible = false }
+    static func origin(pointer: CGPoint, screen: CGRect, size: CGSize) -> CGPoint {
+        let x = min(max(pointer.x - size.width / 2, screen.minX), screen.maxX - size.width)
+        let above = pointer.y + 35
+        let y = above + size.height <= screen.maxY ? above : pointer.y - size.height - 35
+        return CGPoint(x: x, y: max(screen.minY, y))
+    }
+    func close() { blocked = false; panel?.orderOut(nil); panel?.close(); panel = nil; visible = false }
     private struct FloatingContent: View {
         @ObservedObject var owner: NativeFloatingPreview
         @ObservedObject var appearance: NativeAppearance
@@ -30,9 +41,10 @@ import LilloOverlay
                     recordingHeight: appearance.lillValue(.recordingHeight), processingHeight: appearance.lillValue(.processingHeight),
                     backgroundOpacity: appearance.lillOpacity / 100, blur: appearance.lillValue(.blur),
                     glassFillOpacity: appearance.lillValue(.glassFill), rimHighlightOpacity: appearance.lillValue(.rimHighlight))
-                Button { owner.close() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.white.opacity(0.8)) }
-                    .buttonStyle(NativePlainButtonStyle()).offset(x: -120).accessibilityLabel("Close floating preview")
-            }.frame(width: 320, height: 140)
+                    .scaleEffect(appearance.lillScale / 100).allowsHitTesting(false)
+                Button { owner.close() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.white, .black.opacity(0.75)) }
+                    .buttonStyle(NativePlainButtonStyle()).offset(x: -110).accessibilityLabel("Close floating preview")
+            }.frame(width: 260, height: 72)
                 .onChange(of: recording.phase) { _, phase in if phase != .idle { owner.close() } }
         }
     }

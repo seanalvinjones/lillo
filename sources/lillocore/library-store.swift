@@ -272,23 +272,6 @@ public actor LibraryStore {
         }
     }
 
-    public func writingRules() throws -> (snippets: [String: String], styles: [String: WritingStyle]) {
-        guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("meetings/meeting_minutes.sqlite").path) else { return ([:], [:]) }
-        return try database("meetings/meeting_minutes.sqlite") { db in
-            let tables: [String] = try rows(db, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE ?1", text: "lillo_%") { string($0, 0) }
-            var snippets: [String: String] = [:], styles: [String: WritingStyle] = [:]
-            if tables.contains("lillo_snippets") {
-                let values: [(String, String)] = try rows(db, sql: "SELECT trigger,expansion FROM lillo_snippets WHERE ?1='' ORDER BY trigger", text: "") { (string($0, 0), string($0, 1)) }
-                for (trigger, expansion) in values { snippets[WritingPreferences.normalizeTrigger(trigger)] = expansion }
-            }
-            if tables.contains("lillo_styles") {
-                let values: [(String, String)] = try rows(db, sql: "SELECT app_id,style FROM lillo_styles WHERE ?1='' ORDER BY app_id", text: "") { (string($0, 0), string($0, 1)) }
-                for (app, style) in values { if let value = WritingStyle(rawValue: style) { styles[app] = value } }
-            }
-            return (snippets, styles)
-        }
-    }
-
     private func database<T>(_ relativePath: String, read: (OpaquePointer) throws -> T) throws -> T {
         var handle: OpaquePointer?
         let result = sqlite3_open_v2(directory.appendingPathComponent(relativePath).path,

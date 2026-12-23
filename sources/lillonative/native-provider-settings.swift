@@ -70,10 +70,22 @@ struct NativeProviderSettings: View {
     @StateObject private var model: NativeProviderSettingsModel
     init(directory: URL) { _model = StateObject(wrappedValue: NativeProviderSettingsModel(directory: directory)) }
     @FocusState private var focused: Field?
-    @State private var modelsExpanded = false
-    @State private var modelQuery = ""
+    @State private var enteringModel = false
+    @State private var customModel = ""
+    private let customOption = "__lillo_enter_model__"
+    private var modelOptions: [(String, String)] {
+        let names = Set(model.models + [model.configuration.model]).filter { !$0.isEmpty }.sorted()
+        return names.map { ($0, $0) } + [(customOption, "Enter model ID…")]
+    }
+    private func applyModel() {
+        let value = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        model.configuration.model = value
+        enteringModel = false
+        Task { await model.save() }
+    }
     @Environment(\.colorScheme) private var scheme
-    private enum Field: Hashable { case key, url, model }
+    private enum Field: Hashable { case key, url }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let error = model.error {
@@ -106,64 +118,52 @@ struct NativeProviderSettings: View {
                         }
                     }
                     NativeDivider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Model").font(NativeTypography.body(14, weight: .medium))
+                    NativeSettingRow(title: "Model") {
                         HStack(spacing: 8) {
-                            HStack(spacing: 8) {
-                                TextField("Enter a model ID", text: Binding(get: { model.configuration.model }, set: { model.configuration.model = $0 }))
-                                    .textFieldStyle(.plain).focused($focused, equals: .model).accessibilityLabel("Polishing model")
-                                    .onSubmit { Task { await model.save() } }
-                                if !model.models.isEmpty {
-                                    Button { modelQuery = ""; modelsExpanded.toggle() } label: {
-                                        Image(systemName: "chevron.down").font(.system(size: 10)).frame(width: 24, height: 30)
-                                    }.buttonStyle(NativePlainButtonStyle()).accessibilityLabel("Choose polishing model")
-                                        .popover(isPresented: $modelsExpanded) {
-                                            VStack(spacing: 8) {
-                                                TextField("Search models", text: $modelQuery).textFieldStyle(.plain).padding(10)
-                                                NativeDivider()
-                                                ScrollView {
-                                                    VStack(spacing: 2) {
-                                                        ForEach(model.models.filter { modelQuery.isEmpty || $0.localizedCaseInsensitiveContains(modelQuery) }, id: \.self) { name in
-                                                            Button {
-                                                                model.configuration.model = name; modelsExpanded = false
-                                                                Task { await model.save() }
-                                                            } label: {
-                                                                HStack {
-                                                                    Text(name).lineLimit(2)
-                                                                    Spacer()
-                                                                    if name == model.configuration.model { Image(systemName: "checkmark") }
-                                                                }.padding(10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                                                            }.buttonStyle(NativeChoiceRowStyle())
-                                                        }
-                                                    }
-                                                }.scrollIndicators(.hidden).frame(maxHeight: 240)
-                                            }.font(NativeTypography.body(13)).padding(8).frame(width: 280)
-                                                .background(NativePalette.background(scheme))
-                                        }
+                            NativeChoice(title: "Polishing model", selection: Binding(get: {
+                                model.configuration.model
+                            }, set: { name in
+                                if name == customOption {
+                                    customModel = model.configuration.model
+                                    enteringModel = true
+                                } else {
+                                    model.configuration.model = name
+                                    Task { await model.save() }
                                 }
-                            }.padding(.horizontal, 13).frame(height: 38)
-                                .overlay { RoundedRectangle(cornerRadius: 19, style: .circular).strokeBorder(NativePalette.line(scheme), lineWidth: 1) }
-                            Button { focused = nil; Task { await model.refreshModels() } } label: {
-                                Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
-                            }.buttonStyle(NativePlainButtonStyle()).accessibilityLabel("Refresh polishing models").help("Refresh models")
-                                .disabled(model.refreshing)
+                            }), options: modelOptions, fixedWidth: 190)
+                            .popover(isPresented: $enteringModel) {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text("Model ID").font(NativeTypography.body())
+                                    TextField("Model ID from your provider", text: $customModel).onSubmit { applyModel() }
+                                    Button("Save", action: applyModel).buttonStyle(NativeControlButtonStyle(primary: true))
+                                }.padding(16).frame(width: 280)
+                            }
+                            if model.refreshing { ProgressView().controlSize(.small) }
+                            else {
+                                Button { focused = nil; Task { await model.refreshModels() } } label: {
+                                    Image(systemName: "arrow.clockwise").frame(width: 22, height: 24)
+                                }.buttonStyle(NativePlainButtonStyle()).help("Refresh models").accessibilityLabel("Refresh models")
+                            }
                         }
-                        NativeDivider()
-                        if model.refreshing { Text("Loading models…").font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
-                    }.padding(16)
+                    }
                 }
-                Text(model.configuration.provider == .local ? "Polishing stays on this Mac." : (model.configuration.provider == .apple ? "Uses Apple Intelligence on this Mac when available. If unavailable, your original words are kept." : "Polishing sends your dictation to the selected provider. New API keys are stored in macOS Keychain."))
-                    .font(NativeTypography.caption).foregroundStyle(.lilloSecondary).padding(16)
+                if model.configuration.provider != .local && model.configuration.provider != .apple {
+                    Text("Polishing sends dictation to your provider. API keys stay in Keychain.")
+                        .font(NativeTypography.caption).foregroundStyle(.lilloSecondary).padding(16)
+                }
             }
         }.disabled(model.saving)
             .task { await model.load() }
+            .task(id: model.loaded && model.configuration.provider == .local) {
+                if model.loaded && model.configuration.provider == .local { await model.refreshModels() }
+            }
             .onChange(of: focused) { old, new in if old != nil && old != new { Task { await model.save() } } }
             .onDisappear { Task { await model.save() } }
     }
 }
 
 @MainActor enum NativeConfiguredPolishing {
-    static func polish(_ text: String, style: WritingStyle, preferences: WritingPreferences) async throws -> String {
+    static func polish(_ text: String, preferences: WritingPreferences) async throws -> String {
         try await LocalPolisher(generate: { input in
             let store = PolishingConfigurationStore()
             let configuration = try await store.load()
@@ -173,7 +173,7 @@ struct NativeProviderSettings: View {
             else { key = try await store.legacyKey(for: configuration.provider) }
             try Task.checkCancellation()
             return try await ProviderPolisher(configuration: configuration, key: key)
-                .generate(input, style: style, instructions: preferences.selectedPolishingPrompt?.prompt)
+                .generate(input, instructions: preferences.selectedPolishingPrompt?.prompt)
         }).polish(text).text
     }
     static func warm() async throws {

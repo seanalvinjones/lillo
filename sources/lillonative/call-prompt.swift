@@ -94,20 +94,23 @@ struct CallGate {
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
         panel.level = .floating; panel.hidesOnDeactivate = false; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let scheme = NativeAppearance.shared.theme.scheme ?? (NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? ColorScheme.dark : .light)
         panel.contentView = NSHostingView(rootView: VStack(alignment: .leading, spacing: 10) {
-            Label("Lillo · Record this meeting?", systemImage: "waveform").font(.headline)
-            Text("\(app) is using your microphone. Get everyone’s permission before recording.").font(.callout)
+            Label("Record this meeting?", systemImage: "waveform").font(NativeTypography.body(15))
+            Text("\(app) is using your microphone. Get everyone’s permission before recording.").font(NativeTypography.detail).foregroundStyle(.lilloSecondary)
             HStack {
-                Spacer()
-                Button("Dismiss") { [weak self] in self?.dismiss() }
+                Button("Dismiss") { [weak self] in self?.dismiss() }.buttonStyle(NativeControlButtonStyle())
                 Button("Start recording") { [weak self] in
                     guard let self, self.offeredApp == app else { return }
                     self.dismiss()
                     guard self.enabled, !self.busy else { return }
                     Task { await NativeMeetingModel.shared.start() }
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(NativeControlButtonStyle(primary: true))
             }
-        }.padding(18).frame(width: 340, height: 156).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)))
+        }.padding(18).frame(width: 340, height: 156).foregroundStyle(NativePalette.text(scheme))
+            .background(NativePalette.surface(scheme), in: RoundedRectangle(cornerRadius: 18))
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(NativePalette.line(scheme)) }
+            .environment(\.colorScheme, scheme))
         self.panel = panel; offeredApp = app; deadline = Date().addingTimeInterval(35)
         panel.orderFrontRegardless()
     }

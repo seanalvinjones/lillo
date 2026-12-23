@@ -30,7 +30,7 @@ struct NativeVocabularyCaptureRuntime {
             return nil
         }, start: { url in
             NativeHistoryPlayback.shared.stop()
-            try microphone.start(in: url, inputUID: NativeAudioSettings.shared.inputUID)
+            try microphone.start(in: url, inputUID: NativeAudioSettings.shared.recordingUID)
         }, stop: { try microphone.stop() }, prepare: { source, destination in
             _ = try await Task.detached(priority: .userInitiated) {
                 try ReduxAudio.prepare(recording: source, destination: destination)
