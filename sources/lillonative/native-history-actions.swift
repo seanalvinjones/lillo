@@ -54,6 +54,7 @@ struct NativeHistoryRowActions: View {
     let entry: NativeHistoryEntry
     @ObservedObject var actions: NativeHistoryActions
     @ObservedObject private var retry = NativeHistoryRetry.shared
+    @ObservedObject private var models = NativeModelSettings.shared
     var body: some View {
         HStack(spacing: 6) {
             Button {
@@ -62,9 +63,9 @@ struct NativeHistoryRowActions: View {
             } label: {
                 Image(systemName: retry.activeID == entry.id ? "xmark" : "arrow.clockwise").frame(width: 24, height: 24)
             }.buttonStyle(NativePlainButtonStyle())
-                .help(retry.activeID == entry.id ? "Cancel transcription" : "Transcribe again with selected model")
+                .help(retry.activeID == entry.id ? "Cancel transcription" : models.engineAvailable ? "Transcribe again with selected model" : "Choose a speech model in Models")
                 .accessibilityLabel(retry.activeID == entry.id ? "Cancel transcription" : "Transcribe again")
-                .disabled(retry.activeID != nil && retry.activeID != entry.id)
+                .disabled(retry.activeID != entry.id && (retry.activeID != nil || !models.engineAvailable || models.preparing != nil))
             NativeTranscriptCopyButton(text: actions.edits[entry.id]?.transcript ?? entry.text, iconOnly: true)
             Button { Task { await actions.update(entry.id, favourite: !actions.favourite(entry.id)) } } label: {
                 Image(systemName: actions.favourite(entry.id) ? "star.fill" : "star").frame(width: 24, height: 24)

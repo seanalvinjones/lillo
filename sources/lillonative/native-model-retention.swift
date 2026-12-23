@@ -10,11 +10,11 @@ final class NativeModelRetention: ObservableObject {
         didSet { defaults.set(policy.rawValue, forKey: "nativeModelIdlePolicy"); apply(policy) }
     }
     init(defaults: UserDefaults = .standard, directory: URL = LibraryStore.productionDirectory,
-         apply: @escaping (ModelIdlePolicy) -> Void = { _ in
+         apply: @escaping (ModelIdlePolicy) -> Void = { policy in
              Task {
-                 let timeout = ModelIdlePolicy.load().duration
+                 let timeout = policy.duration
                  await NativeEngines.recognition.setIdleTimeout(timeout)
-                 await NativeStreamingDictation.shared.engine.setIdleTimeout(timeout)
+                 NativeStreamingDictation.shared.engine.setIdleTimeout(timeout)
              }
          }) {
         self.defaults = defaults; self.apply = apply

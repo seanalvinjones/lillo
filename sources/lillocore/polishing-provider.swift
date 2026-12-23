@@ -175,10 +175,7 @@ public struct ProviderPolisher: Sendable {
         try await LocalPolisher(generate: { input in try await generate(input, instructions: instructions) }).polish(input)
     }
     public func generate(_ input: String, instructions: String?) async throws -> String {
-        let template = instructions ?? PolishingPrompt.standard.prompt
-        let substituted = template.contains("${output}")
-        let user = PolishingPrompt.userInstructions(substituted ? template.replacingOccurrences(of: "${output}", with: input) : input, input: input)
-        let system = PolishingPrompt.systemInstructions(substituted ? PolishingPrompt.standard.prompt : template, input: input)
+        let (system, user) = PolishingPrompt.messages(for: input, instructions: instructions)
         if configuration.provider == .apple {
             #if canImport(FoundationModels)
             return try await ApplePolishingGeneration.shared.generate(system: system, user: user)
@@ -199,10 +196,16 @@ public struct ProviderPolisher: Sendable {
         } else { body["messages"] = [["role": "system", "content": system], ["role": "user", "content": user]] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let object = try JSONSerialization.jsonObject(with: await send(request, kind: .polishing)) as? [String: Any]
-        if local, object?["done_reason"] as? String == "length" { throw URLError(.dataLengthExceedsMaximum) }
+        // A successful HTTP response can contain only the first part of a dictation.
+        let choices = object?["choices"] as? [[String: Any]]
+        if object?["done_reason"] as? String == "length"
+            || object?["stop_reason"] as? String == "max_tokens"
+            || choices?.first?["finish_reason"] as? String == "length" {
+            throw URLError(.dataLengthExceedsMaximum)
+        }
         if local, let text = object?["response"] as? String { return text }
         if anthropic, let content = object?["content"] as? [[String: Any]] { return content.compactMap { $0["text"] as? String }.joined() }
-        if let choices = object?["choices"] as? [[String: Any]], let message = choices.first?["message"] as? [String: Any], let text = message["content"] as? String { return text }
+        if let message = choices?.first?["message"] as? [String: Any], let text = message["content"] as? String { return text }
         throw PolishingProviderError("The provider returned no usable text.")
     }
 }

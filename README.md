@@ -44,9 +44,9 @@ The server runs locally. The client may send text to its provider. The installed
 
 ## Build the source preview on macOS
 
-This preview builds the native interface and core logic. Live dictation requires separate speech workers and model files. The signed app bundle isn’t included.
+Choose **Explore Preview** in setup to browse the app without a speech engine. This preview builds the native interface and core logic. Live dictation requires separate speech workers and model files. The signed app bundle isn’t included.
 
-You’ll need macOS 26 or later, Swift 6.2 or later, Homebrew and Apple’s Command Line Tools or Xcode. I built it on Apple silicon with Swift 6.4 and the macOS 26.5 SDK.
+The supported target is an Apple silicon Mac (M1 or later) running macOS 26 or later. Other Mac configurations haven’t been verified. To build, install Swift 6.2 or later, Homebrew and Apple’s Command Line Tools or Xcode. I built it on Apple silicon with Swift 6.4 and the macOS 26.5 SDK.
 
 ```sh
 brew install swift sqlite
@@ -65,7 +65,7 @@ The preview uses `~/Library/Application Support/ca.theliminals.lillo.portfolio`.
 ## Credits
 
 - [Handy](notices/handy.txt) by CJ Pais was the starting point for the earlier app.
-- [LT Museum Light](sources/lillonative/resources/lt-museum-license.txt) by LyonsType is used for headings and the Lillo wordmark. [Inter](sources/lillonative/resources/inter-ofl.txt) is used for body text and controls. Both are licensed under the SIL Open Font License 1.1. The earlier [Corben](sources/lillonative/resources/corben-ofl.txt) files retain their own notice.
+- [LT Museum Light](sources/lillonative/resources/lt-museum-license.txt) by LyonsType is used for headings and the Lillo wordmark. [Inter](sources/lillonative/resources/inter-ofl.txt) is used for body text and controls. Both are licensed under the SIL Open Font License 1.1.
 - The sidebar uses [Lucide](notices/lucide.txt), including artwork derived from Feather. The [MCP symbol](https://github.com/modelcontextprotocol/docs) is credited to [Anthropic and contributors](notices/mcp.txt).
 - [SQLite](https://www.sqlite.org/copyright.html) is linked locally.
 
