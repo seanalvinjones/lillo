@@ -57,22 +57,10 @@ struct NativeContentFade: ViewModifier {
 }
 
 enum NativePage: String, CaseIterable, Identifiable {
-    case general = "General", models = "Models", meetings = "Meetings"
-    case appearance = "Appearance", advanced = "Advanced", polishing = "Polishing", history = "History"
-    case mcp = "MCP"
+    case general = "General", history = "History", meetings = "Meetings"
+    case models = "Models", polishing = "Polishing", appearance = "Appearance"
+    case mcp = "MCP", advanced = "Advanced"
     var id: Self { self }
-    var symbol: String {
-        switch self {
-        case .general: "slider.horizontal.3"
-        case .models: "square.stack.3d.up"
-        case .meetings: "person.2"
-        case .appearance: "paintpalette"
-        case .advanced: "gearshape"
-        case .polishing: "sparkles"
-        case .history: "clock.arrow.circlepath"
-        case .mcp: "puzzlepiece.extension"
-        }
-    }
     var originalIcon: String {
         switch self {
         case .general: "SlidersHorizontal"
@@ -87,15 +75,17 @@ enum NativePage: String, CaseIterable, Identifiable {
     }
 }
 
-struct NativeWorkspaceView: View {
-    @ObservedObject private var appearance = NativeAppearance.shared
+struct NativeSidebar: View {
+    @Binding var page: NativePage
     @Environment(\.colorScheme) private var scheme
-    @State private var page: NativePage = .general
     var body: some View {
         HStack(spacing: 0) {
             ScrollView { VStack(alignment: .leading, spacing: 3) {
                 NativeBrand().frame(width: 94, height: 27).padding(.leading, 11).padding(.top, 69).padding(.bottom, 25)
                 ForEach(NativePage.allCases) { item in
+                    if item == .models || item == .mcp {
+                        NativeDivider().padding(.vertical, 6)
+                    }
                     Button { page = item } label: {
                         HStack(spacing: 11) {
                             NativeSidebarIcon(name: item.originalIcon).frame(width: 18, height: 18)
@@ -113,6 +103,17 @@ struct NativeWorkspaceView: View {
             }.padding(.horizontal, 12).padding(.bottom, 18).frame(width: 184).padding(.leading, 7) }.scrollIndicators(.hidden).frame(width: 191)
             Rectangle().fill(LinearGradient(stops: NativeDivider.stops(scheme),
                 startPoint: .top, endPoint: .bottom)).frame(width: 1)
+        }
+    }
+}
+
+struct NativeWorkspaceView: View {
+    @ObservedObject private var appearance = NativeAppearance.shared
+    @Environment(\.colorScheme) private var scheme
+    @State private var page: NativePage = .general
+    var body: some View {
+        HStack(spacing: 0) {
+            NativeSidebar(page: $page)
             Group {
                 switch page {
                 case .mcp: NativeMCPView()

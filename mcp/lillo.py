@@ -37,7 +37,7 @@ def load(path, optional=False):
         raise ValueError()
     return obj
 
-def record(kind, uid, history):
+def record(kind, uid, history, *, include_text=True):
     folder, name = SOURCES[kind]
     key = "native:" + uid
     data = load(ROOT / folder / uid / name)
@@ -54,7 +54,7 @@ def record(kind, uid, history):
         title = edit.get("title") or data["title"]
         summary = edit.get("generatedNotes") or ""
         text = edit.get("transcript")
-        if text is None:
+        if text is None and include_text:
             text = "\n\n".join(("" if s["source"] == "imported" else
                 "Microphone\n" if s["source"] == "microphone" else "System audio\n") + s["text"]
                 for s in sorted(data["segments"], key=lambda s: s["start"]))
@@ -98,7 +98,7 @@ def call(name, args):
         for path in folder.iterdir():
             try:
                 uid = str(uuid.UUID(path.name)).upper()
-                meta, fields = record(kind, uid, history)
+                meta, fields = record(kind, uid, history, include_text=bool(term))
                 if not term or any(term in s.casefold() for s in (meta["title"], *fields.values())):
                     matches.append(meta)
             except (KeyError, OSError, ValueError, TypeError, AttributeError, OverflowError):

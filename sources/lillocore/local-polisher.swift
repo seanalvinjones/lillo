@@ -59,12 +59,7 @@ public struct LocalPolisher: Sendable {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.timeoutInterval = 4
-            let template = instructions ?? PolishingPrompt.standard.prompt
-            let usesPlaceholder = template.contains("${output}")
-            // Legacy templates include their own Transcript section. Substitute
-            // the actual speech there; a prose placeholder can itself be polished.
-            let userText = PolishingPrompt.userInstructions(usesPlaceholder ? template.replacingOccurrences(of: "${output}", with: input) : input, input: input)
-            let systemText = PolishingPrompt.systemInstructions(usesPlaceholder ? PolishingPrompt.standard.prompt : template, input: input)
+            let (systemText, userText) = PolishingPrompt.messages(for: input, instructions: instructions)
             request.httpBody = try JSONSerialization.data(withJSONObject: [
                 "model": model, "stream": false, "think": false, "keep_alive": Self.keepAlive,
                 "system": systemText,

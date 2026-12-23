@@ -106,7 +106,22 @@ struct NativeOnboardingView: View {
     @State private var practiceText = ""
     @Environment(\.scenePhase) private var scenePhase
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if !FileManager.default.isExecutableFile(atPath: NativeEngines.helper.path) {
+            VStack(spacing: 20) {
+                NativeBrand().frame(width: 94, height: 27)
+                Text("Explore Lillo").font(NativeTypography.heading(29))
+                Text("This source preview includes the interface and a separate local library. Live dictation and audio transcription require speech workers and models that aren’t bundled here.")
+                    .multilineTextAlignment(.center).frame(maxWidth: 390)
+                Button("Explore Preview") { model.deferSetup() }
+                    .buttonStyle(NativeControlButtonStyle(primary: true))
+            }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            setup
+        }
+    }
+
+    private var setup: some View {
         VStack(spacing: 0) {
             HStack {
                 NativeBrand().frame(width: 94, height: 27)
@@ -238,7 +253,7 @@ struct NativeOnboardingView: View {
                     openPrivacy("Privacy_ListenEvent")
                 }
             }.modifier(NativeTableSurface())
-            if !model.permissions.accessibility || !model.permissions.input {
+            if applicationURL.pathExtension == "app", !model.permissions.accessibility || !model.permissions.input {
                 HStack(spacing: 9) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: applicationURL.path))
                         .resizable().frame(width: 34, height: 34)

@@ -281,6 +281,7 @@ struct NativeLibraryView: View {
     @State private var visibleHistoryCount = 30
     @StateObject private var historyActions: NativeHistoryActions
     @ObservedObject private var historyRetry = NativeHistoryRetry.shared
+    @ObservedObject private var speechModels = NativeModelSettings.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init(model: LibraryModel = LibraryModel(), nativeMeetings: NativeMeetingModel = .shared,
@@ -349,7 +350,8 @@ struct NativeLibraryView: View {
         }
         .onChange(of: historyActions.savedOnly) { _, _ in visibleHistoryCount = 30 }
         .task { await historyActions.load() }
-        .task(id: missingTranscripts.map(\.id)) {
+        .task(id: speechModels.engineAvailable ? missingTranscripts.map(\.id) : []) {
+            guard speechModels.engineAvailable else { return }
             await historyRetry.recover(missingTranscripts, directory: model.directory)
         }
         .onChange(of: historyRetry.revision) { _, _ in Task { await historyActions.load(); await model.refresh(query: query) } }
@@ -509,7 +511,12 @@ struct NativeLibraryView: View {
                     }
                 } else {
                     HStack {
-                        Toggle("Saved only", isOn: $historyActions.savedOnly).toggleStyle(NativeToggleStyle()).fixedSize()
+                        HStack(spacing: 8) {
+                            Toggle("Saved only", isOn: $historyActions.savedOnly)
+                                .toggleStyle(NativeToggleStyle(showsLabel: false)).fixedSize()
+                            Text("Saved only").accessibilityHidden(true)
+                                .onTapGesture { historyActions.savedOnly.toggle() }
+                        }
                         Spacer()
                         Button("Recordings folder", systemImage: "folder") {
                             NSWorkspace.shared.open(model.directory.appendingPathComponent("native-recordings"))

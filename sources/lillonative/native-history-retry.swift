@@ -22,9 +22,11 @@ import LilloCore
             guard recording.phase == .idle, !recording.isStarting,
                   meetings.activeID == nil, meetings.processingID == nil,
                   !meetings.starting, !meetings.stopping, meetings.pendingIDs.isEmpty,
-                  NativeModelSettings.shared.preparing == nil,
-                  NativeModelSettings.shared.engineAvailable else {
-                return ""
+                  NativeModelSettings.shared.preparing == nil else {
+                return "Transcription is busy."
+            }
+            guard NativeModelSettings.shared.engineAvailable else {
+                return "Choose a speech model in Models."
             }
             return nil
         })
@@ -55,7 +57,7 @@ import LilloCore
     }
     func start(_ entry: NativeHistoryEntry, directory: URL, automatic: Bool = false) {
         guard activeID == nil, !stopped else { return }
-        if let reason = unavailable() { error = reason.isEmpty ? nil : reason; return }
+        if let reason = unavailable() { if !automatic { error = reason }; return }
         attempted.insert(entry.id)
         activeID = entry.id; error = nil
         work = Task {
