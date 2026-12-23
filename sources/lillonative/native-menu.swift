@@ -1,4 +1,6 @@
 import SwiftUI
+import LilloOverlay
+import Combine
 import LilloCore
 
 enum NativeShortcutStartup {
@@ -37,6 +39,7 @@ final class NativeTerminationCoordinator {
 final class NativeAppDelegate: NSObject, NSApplicationDelegate {
     private let termination = NativeTerminationCoordinator()
     private let callPrompt = CallPrompt()
+    private var meetingIndicator: AnyCancellable?
     private let control = NativeControlHost()
     private var retentionWork: Task<Void, Never>?
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -51,6 +54,22 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate {
         do { try control.start() }
         catch { NSLog("Lillo native controls unavailable: %@", error.localizedDescription) }
         let defaults = UserDefaults.standard
+        if !NativeAppConflict.isRunning && NSRunningApplication.runningApplications(withBundleIdentifier: "ca.theliminals.lillo").isEmpty {
+            let recording = NativeRecordingModel.shared
+            recording.showIdleLill()
+            let meetings = NativeMeetingModel.shared
+            meetingIndicator = meetings.$activeID.map { $0 != nil }.removeDuplicates().sink {
+                lilloSetMeetingActive($0)
+            }
+            lilloSetActions(dictate: {
+                Task { @MainActor in
+                    guard recording.phase == .idle, !recording.isStarting else { return }
+                    await recording.start(automaticallyPaste: true)
+                }
+            }, meeting: {
+                Task { @MainActor in await meetings.toggle() }
+            })
+        }
         if NativeShortcutStartup.shouldRestore(bundleID: Bundle.main.bundleIdentifier,
             setupComplete: defaults.bool(forKey: "nativeSetupComplete"),
             preference: defaults.object(forKey: "nativeShortcutsEnabled") as? Bool,

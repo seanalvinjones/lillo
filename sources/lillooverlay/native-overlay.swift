@@ -4,6 +4,8 @@ import SwiftUI
 public typealias VoidCallback = @convention(c) () -> Void
 public typealias PositionCallback = @convention(c) (Double, Double) -> Void
 
+private enum LillAction { case dictate, meeting }
+private var actionCallback: ((LillAction) -> Void)?
 private var cancelCallback: VoidCallback?
 private var savePositionCallback: PositionCallback?
 private var resetPositionCallback: VoidCallback?
@@ -14,6 +16,14 @@ private let ribbonFeatherInset: CGFloat = 20
 private let ribbonFeatherBlur: CGFloat = 6
 private let ribbonBackdropInset = ribbonFeatherInset
 private let ribbonBackdropFeatherBlur = ribbonFeatherBlur
+private enum LillHoverLayout {
+    static let width: CGFloat = 104
+    static let inset: CGFloat = 18
+    static let actionWidth: CGFloat = 32
+    static let offset = width / 2 - inset
+    static let gap = 2 * offset - actionWidth
+}
+
 private let panelWidth: CGFloat = 390
 private let panelHeight: CGFloat = 187
 private let panelExtraX: CGFloat = 35
@@ -25,7 +35,7 @@ public enum LilloOverlayPosition: String, CaseIterable, Sendable {
     public var title: String { switch self { case .none: "Hidden"; case .bottom: "Bottom"; case .top: "Top" } }
     public func origin(in frame: CGRect, panelSize: CGSize) -> CGPoint {
         CGPoint(x: frame.midX - panelSize.width / 2,
-                y: self == .top ? frame.maxY - panelSize.height - 8 : frame.minY + 8)
+                y: self == .top ? frame.maxY - panelSize.height - 8 : frame.minY + 22)
     }
 }
 
@@ -43,6 +53,7 @@ private struct OverlayStyle {
 
 private final class OverlayModel: ObservableObject {
     @Published var phase = "recording"
+    @Published var scale = 1.0
     @Published var levels = Array(repeating: 0.0, count: 12)
     @Published var words: [String] = [] {
         didSet { if !pruning { updateLines(previous: oldValue) } }
@@ -52,11 +63,25 @@ private final class OverlayModel: ObservableObject {
     private(set) var firstLineID = 0
     @Published var style = OverlayStyle()
     @Published var hovered = false
+    @Published var hoveredAction: LillAction?
     @Published var dragging = false
 
-    var expanded: Bool { hovered || dragging }
+    @Published var meetingActive = false
+    func actions(on drag: OverlayDragCoordinator) -> Bool {
+        phase == "idle" && hovered && !dragging && hoverOwner == ObjectIdentifier(drag)
+    }
+    @Published var hoverOwner: ObjectIdentifier?
+    var expanded: Bool { phase == "recording" && hovered && !dragging }
+    func expanded(on drag: OverlayDragCoordinator) -> Bool {
+        expanded && hoverOwner == ObjectIdentifier(drag)
+    }
+    func width(on drag: OverlayDragCoordinator) -> CGFloat {
+        if actions(on: drag) { return LillHoverLayout.width }
+        return pillWidth - (expanded && !expanded(on: drag) ? 20 : 0)
+    }
 
     var pillWidth: Double {
+        if phase == "idle" { return 54 }
         let label: String
         let accessoryWidth: Double
         switch phase {
@@ -81,7 +106,7 @@ private final class OverlayModel: ObservableObject {
     }
 
     var pillHeight: Double {
-        phase == "recording" ? style.recordingHeight : style.processingHeight
+        phase == "idle" ? 28 : (phase == "recording" ? style.recordingHeight : style.processingHeight)
     }
 
     var pillOffset: Double { expanded ? -10 : 0 }
@@ -120,8 +145,13 @@ private final class OverlayModel: ObservableObject {
 public struct LilloAppearancePreview: View {
     private let model: OverlayModel
     private let drag = OverlayDragCoordinator()
+    private let scene: Image?
+    private let sceneSize: CGSize
     public init(phase: String, width: Double, recordingHeight: Double, processingHeight: Double,
-                backgroundOpacity: Double, blur: Double, glassFillOpacity: Double, rimHighlightOpacity: Double) {
+                backgroundOpacity: Double, blur: Double, glassFillOpacity: Double, rimHighlightOpacity: Double,
+                scene: Image? = nil, sceneSize: CGSize = .zero) {
+        self.scene = scene
+        self.sceneSize = sceneSize
         let model = OverlayModel()
         model.phase = phase
         model.levels = [0.1, 0.35, 0.65, 0.25, 0.8, 0.5, 0.2, 0.6, 0.3, 0.15, 0.4, 0.2]
@@ -130,11 +160,12 @@ public struct LilloAppearancePreview: View {
         self.model = model
     }
     public var body: some View {
-        LillPill(model: model, drag: drag, interactive: false)
+        LillPill(model: model, drag: drag, interactive: false, scene: scene, sceneSize: sceneSize)
             .allowsHitTesting(false).padding(.vertical, 26).padding(.horizontal, 32)
             .accessibilityLabel("The Lill Appearance Preview")
     }
 }
+
 
 private struct BackdropBlur: NSViewRepresentable {
     let radius: CGFloat
@@ -295,10 +326,10 @@ func lilloRibbonBackdropHeight(lineCount: Int) -> CGFloat {
 }
 
 private final class CancelHitView: NSView {
-    var cancel: () -> Void = { cancelCallback?() }
+    var cancel: () -> Void = { closeLill() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { cancel() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
 private struct ImmediateCancelTarget: NSViewRepresentable {
@@ -310,14 +341,39 @@ private struct LillPill: View {
     @ObservedObject var model: OverlayModel
     let drag: OverlayDragCoordinator
     var interactive = true
+    var scene: Image? = nil
+    var sceneSize: CGSize = .zero
 
     var body: some View {
         // Keep the rim at 45° in screen space, regardless of the pill's aspect ratio.
-        let rimDiagonal = (model.pillWidth + model.pillHeight) / 4
+        let rimDiagonal = (model.width(on: drag) + model.pillHeight) / 4
         ZStack(alignment: .leading) {
             HStack(spacing: 10) {
                 Group {
                     switch model.phase {
+                    case "idle":
+                        Capsule().fill(model.meetingActive ? Color.red : .white.opacity(0.82))
+                            .frame(width: 30, height: 4)
+                            .accessibilityLabel(model.meetingActive ? "Recording meeting" : "Lillo idle")
+                            .overlay {
+                                if model.actions(on: drag) {
+                                    HStack(spacing: LillHoverLayout.gap) {
+                                        Image(systemName: "mic.fill")
+                                            .foregroundColor(.white.opacity(model.hoveredAction == .dictate ? 1 : 0.62))
+                                            .accessibilityLabel("Dictate")
+                                            .frame(width: LillHoverLayout.actionWidth, height: 26)
+                                        Image(systemName: model.meetingActive ? "stop.circle.fill" : "person.2.fill")
+                                            .foregroundColor(model.hoveredAction == .meeting ? .white : (model.meetingActive ? .red : .white.opacity(0.62)))
+                                            .accessibilityLabel(model.meetingActive ? "Stop meeting" : "Record meeting")
+                                            .frame(width: LillHoverLayout.actionWidth, height: 26)
+                                    }
+                                    .font(.system(size: 14, weight: .medium))
+                                    .animation(.easeOut(duration: 0.12), value: model.hoveredAction)
+                                    .fixedSize()
+                                    .transition(.opacity.combined(with: .scale(scale: 0.68)))
+                                }
+                            }
+                            .animation(.easeInOut(duration: 0.2), value: model.actions(on: drag))
                     case "recording":
                         WaveBars(levels: model.levels)
                         Text("Listening")
@@ -339,12 +395,12 @@ private struct LillPill: View {
             .foregroundColor(.white.opacity(0.88))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .offset(x: model.contentOffset)
+            .offset(x: model.expanded(on: drag) ? 10 : 0)
             .animation(.easeOut(duration: 0.13), value: model.phase)
             }
             .frame(maxWidth: .infinity)
 
-            if model.expanded {
+            if model.expanded(on: drag) {
                 ZStack {
                     Circle().fill(Color.white.opacity(0.76))
                     Image(systemName: "xmark")
@@ -354,16 +410,25 @@ private struct LillPill: View {
                 .frame(width: 16, height: 16)
                 .overlay(ImmediateCancelTarget())
                 .offset(x: -4)
-                .accessibilityLabel("Cancel dictation")
-                .help("Cancel dictation without pasting")
-                .transition(.opacity.combined(with: .scale(scale: 0.84)))
+                .accessibilityLabel(model.phase == "idle" ? "Hide Lill" : "Cancel dictation")
+                .help(model.phase == "idle" ? "Hide until the next dictation" : "Cancel dictation without pasting")
+                .transition(.identity)
             }
         }
-        .padding(.horizontal, 18)
-        .frame(width: model.pillWidth, height: model.pillHeight)
+        .padding(.horizontal, model.phase == "idle" ? 6 : 18)
+        .frame(width: model.width(on: drag), height: model.pillHeight)
         .background(
             ZStack {
-                BackdropBlur(radius: model.style.blur)
+                if let scene {
+                    // Blur a centered copy of the preview image before the capsule clips it.
+                    // The inline preview never creates a behind-window effect view.
+                    scene.resizable().scaledToFill()
+                        .frame(width: sceneSize.width, height: sceneSize.height)
+                        .clipped().blur(radius: model.style.blur, opaque: true)
+                        .frame(width: model.width(on: drag), height: model.pillHeight)
+                } else {
+                    BackdropBlur(radius: model.style.blur)
+                }
                 Color(
                     red: 18.0 / 255.0,
                     green: 18.0 / 255.0,
@@ -388,17 +453,17 @@ private struct LillPill: View {
                         .white.opacity(model.style.rimHighlightOpacity * 0.16),
                         .white.opacity(model.style.rimHighlightOpacity),
                     ],
-                    startPoint: UnitPoint(x: 0.5 - rimDiagonal / model.pillWidth, y: 0.5 - rimDiagonal / model.pillHeight),
-                    endPoint: UnitPoint(x: 0.5 + rimDiagonal / model.pillWidth, y: 0.5 + rimDiagonal / model.pillHeight)
+                    startPoint: UnitPoint(x: 0.5 - rimDiagonal / model.width(on: drag), y: 0.5 - rimDiagonal / model.pillHeight),
+                    endPoint: UnitPoint(x: 0.5 + rimDiagonal / model.width(on: drag), y: 0.5 + rimDiagonal / model.pillHeight)
                 ),
                 lineWidth: 1.3
             )
         )
         .shadow(color: .black.opacity(0.34), radius: 16, y: 11)
         .contentShape(Capsule())
-        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.42), value: model.pillWidth)
+        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.42), value: model.width(on: drag))
         .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.34), value: model.pillHeight)
-        .offset(x: model.pillOffset)
+        .offset(x: model.expanded(on: drag) ? -10 : 0)
     }
 }
 
@@ -416,7 +481,8 @@ private struct NativeOverlayView: View {
             LillPill(model: model, drag: drag)
                 .padding(.bottom, 34)
         }
-        .frame(width: panelWidth, height: panelHeight)
+        .frame(width: panelWidth, height: panelHeight, alignment: .bottom)
+        .scaleEffect(model.scale, anchor: UnitPoint(x: 0.5, y: 1 - 34 / panelHeight))
         .background(Color.clear)
     }
 }
@@ -448,54 +514,112 @@ private final class NativeOverlayHostingView: NSHostingView<NativeOverlayView> {
 
     private var pillRect: NSRect {
         NSRect(
-            x: (bounds.width - model.pillWidth) / 2 + model.pillOffset,
-            y: isFlipped ? bounds.height - 34 - model.pillHeight : 34,
-            width: model.pillWidth,
-            height: model.pillHeight
+            x: bounds.midX + ((model.expanded(on: drag) ? -10 : 0) - model.width(on: drag) / 2) * model.scale,
+            y: isFlipped ? bounds.height - 34 - model.pillHeight * model.scale : 34,
+            width: model.width(on: drag) * model.scale,
+            height: model.pillHeight * model.scale
         )
     }
 
     private var cancelRect: NSRect {
-        NSRect(x: pillRect.minX + 14, y: pillRect.midY - 8, width: 16, height: 16)
+        NSRect(x: pillRect.minX + 14 * model.scale, y: pillRect.midY - 8 * model.scale, width: 16 * model.scale, height: 16 * model.scale)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        if pillRect.contains(local), !(model.expanded && cancelRect.contains(local)) { return self }
-        return super.hitTest(point)
+        return insidePill(local) ? self : nil
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let pointerTracking { removeTrackingArea(pointerTracking) }
-        let tracking = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
+        let tracking = NSTrackingArea(rect: .zero, options: [.activeAlways, .cursorUpdate, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
         pointerTracking = tracking; addTrackingArea(tracking)
     }
 
-    override func mouseMoved(with event: NSEvent) {
-        guard !model.dragging else { return }
-        let local = convert(event.locationInWindow, from: nil)
-        let hovered = pillRect.contains(local)
-        if model.hovered != hovered {
-            withAnimation(.easeOut(duration: 0.2)) { model.hovered = hovered }
+    private func insidePill(_ local: NSPoint) -> Bool {
+        let r = pillRect
+        return NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).contains(local)
+    }
+    func containsPointer(_ location: NSPoint) -> Bool {
+        insidePill(convert(location, from: nil))
+    }
+    func hitsClose(_ location: NSPoint) -> Bool {
+        model.expanded(on: drag) && containsPointer(location) && cancelRect.insetBy(dx: -3, dy: -3).contains(convert(location, from: nil))
+    }
+    private var pressedAction: LillAction?
+    func action(at location: NSPoint) -> LillAction? {
+        guard containsPointer(location) else { return nil }
+        let x = (convert(location, from: nil).x - bounds.midX) / model.scale
+        if model.actions(on: drag) {
+            if abs(x + LillHoverLayout.offset) <= LillHoverLayout.actionWidth / 2 { return .dictate }
+            if abs(x - LillHoverLayout.offset) <= LillHoverLayout.actionWidth / 2 { return .meeting }
+        }
+        return nil
+    }
+    func track(_ location: NSPoint?) {
+        let owner = ObjectIdentifier(drag)
+        let inside = location.map(containsPointer) ?? false
+        let over = (model.phase == "idle" || model.phase == "recording") && !model.dragging && inside
+        // AppKit hitTest alone cannot forward events to another application's window.
+        let capture = pressedAction != nil || drag.inProgress || inside
+        if let window, window.ignoresMouseEvents == capture {
+            window.ignoresMouseEvents = !capture
+            if capture && !model.dragging && window.isVisible { NSCursor.pointingHand.set() }
+        }
+        if inside && !model.dragging { refreshCursor() }
+        guard over || model.hoverOwner == owner else { return }
+        if over != model.hovered || model.hoverOwner != owner {
+            model.hoverOwner = over ? owner : nil
+            model.hovered = over
             window?.invalidateCursorRects(for: self)
         }
-        (hovered && !cancelRect.contains(local) ? NSCursor.openHand : NSCursor.arrow).set()
+        let target = over ? location.flatMap { action(at: $0) } : nil
+        if target != model.hoveredAction { model.hoveredAction = target }
+    }
+    override func cursorUpdate(with event: NSEvent) { mouseMoved(with: event) }
+    // A nonactivating panel can receive pointer events while the foreground
+    // application retains the system cursor. Never activate Lillo to change it.
+    private var cursorPending = false
+    // Reassert the native cursor after AppKit finishes dispatching the event.
+    // Never draw a second pointer or take focus from the destination app.
+    private func refreshCursor() {
+        guard !cursorPending, window?.isVisible == true else { return }
+        cursorPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.cursorPending = false
+            guard let window = self.window, window.isVisible, !window.ignoresMouseEvents,
+                  !self.model.dragging, self.containsPointer(window.mouseLocationOutsideOfEventStream) else { return }
+            NSCursor.pointingHand.set()
+        }
+    }
+    override func mouseMoved(with event: NSEvent) {
+        guard !model.dragging else { return }
+        let point = event.locationInWindow
+        track(point)
+        if containsPointer(point) { NSCursor.pointingHand.set() }
     }
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) {
-        guard !model.dragging else { return }
-        withAnimation(.easeOut(duration: 0.2)) { model.hovered = false }
-        NSCursor.arrow.set()
+        track(nil)
+
     }
     override func mouseDown(with event: NSEvent) {
         mouseDownCount += 1
         lastDownPosition = event.locationInWindow
-        guard pillRect.contains(convert(event.locationInWindow, from: nil)) else { return }
+        guard containsPointer(event.locationInWindow) else { return }
+        pressedAction = action(at: event.locationInWindow)
+        if pressedAction != nil { return }
+        if hitsClose(event.locationInWindow) {
+            closeLill()
+            return
+        }
         if event.clickCount == 2 { resetPositionCallback?(); return }
-        model.dragging = true
-        NSCursor.closedHand.set()
         drag.begin(at: event.locationInWindow)
+        model.dragging = true
+        track(nil)
+        NSCursor.closedHand.set()
     }
     override func mouseDragged(with event: NSEvent) {
         guard model.dragging else { return }
@@ -503,15 +627,22 @@ private final class NativeOverlayHostingView: NSHostingView<NativeOverlayView> {
         NSCursor.closedHand.set()
     }
     override func mouseUp(with event: NSEvent) {
+        if let pressed = pressedAction {
+            pressedAction = nil
+            defer { track(event.locationInWindow) }
+            if action(at: event.locationInWindow) == pressed { actionCallback?(pressed) }
+            return
+        }
         guard model.dragging else { return }
         drag.finish()
         model.dragging = false
+        track(event.locationInWindow)
         window?.invalidateCursorRects(for: self)
     }
     override func resetCursorRects() {
         super.resetCursorRects()
-        addCursorRect(pillRect, cursor: .openHand)
-        if model.expanded { addCursorRect(cancelRect, cursor: .arrow) }
+        addCursorRect(pillRect, cursor: .pointingHand)
+        if model.expanded(on: drag) { addCursorRect(cancelRect, cursor: .pointingHand) }
     }
 }
 
@@ -519,6 +650,7 @@ private final class OverlayDragCoordinator {
     weak var panel: NSPanel?
     private var windowOrigin: NSPoint?
     private var pointerOrigin: NSPoint?
+    var inProgress: Bool { pointerOrigin != nil }
     func begin(at location: NSPoint) {
         guard let panel else { return }
         windowOrigin = panel.frame.origin
@@ -533,7 +665,7 @@ private final class OverlayDragCoordinator {
     func finish() {
         guard let panel else { return }
         windowOrigin = nil; pointerOrigin = nil
-        NSCursor.openHand.set()
+        NSCursor.pointingHand.set()
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 1080
         let top = primaryHeight - panel.frame.maxY
         savePositionCallback?(panel.frame.minX + panelExtraX, top + panelExtraTop)
@@ -541,6 +673,9 @@ private final class OverlayDragCoordinator {
 }
 
 private final class ActiveOverlayPanel: NSPanel {
+    // The transparent ribbon and shadow margins may extend offscreen.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
     var mouseDownCount = 0
     var lastDownPosition = NSPoint.zero
     override func sendEvent(_ event: NSEvent) {
@@ -658,8 +793,10 @@ func overlayNeedsVisibilityRepair(
 private final class NativeOverlayController {
     let model = OverlayModel()
     let drag = OverlayDragCoordinator()
+    fileprivate var mirrors: [NSPanel] = []
     let panel: NSPanel
-    private var pastedHide: DispatchWorkItem?
+    var relativePosition: CGPoint?
+    private var pastedHide: Timer?
     private var wordQueue: [String] = []
     private var acceptedWords: [String] = []
     private var wordWork: DispatchWorkItem?
@@ -673,14 +810,15 @@ private final class NativeOverlayController {
     var position: LilloOverlayPosition = configuredPosition
     func updatePosition(_ value: LilloOverlayPosition) {
         position = value
-        visibilityGeneration += 1
-        if value == .none || !active { panel.orderOut(nil); panel.alphaValue = 0 }
+        if value == .none || !active { clearMirrors(); panel.orderOut(nil); panel.alphaValue = 0 }
         else { reassertActiveVisibility() }
     }
     private var workspaceObservers: [NSObjectProtocol] = []
     private var screenObserver: NSObjectProtocol?
 
-    func applyVisibilityPolicy() {
+    func applyVisibilityPolicy() { Self.applyPolicy(panel) }
+
+    private static func applyPolicy(_ panel: NSPanel) {
         // Above menus, floating tools and fullscreen app content. Do not use
         // app activation or makeKeyAndOrderFront: dictation must retain focus.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
@@ -688,13 +826,46 @@ private final class NativeOverlayController {
         // another application's fullscreen/Stage Manager set.
         panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
+        panel.canHide = false
     }
 
+    private var movementMonitors: [Any] = []
+    private func updatePointer() {
+        guard active, !model.dragging else { return }
+        for window in [panel] + mirrors {
+            guard window.isVisible, let view = window.contentView as? NativeOverlayHostingView else { continue }
+            let point = window.mouseLocationOutsideOfEventStream
+            if !window.ignoresMouseEvents || view.bounds.contains(point) { view.track(point) }
+        }
+    }
+    private func observePointer() {
+        guard movementMonitors.isEmpty, panel.isVisible else { return }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in self?.updatePointer() }) { movementMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
+            self?.updatePointer()
+            return event
+        }) { movementMonitors.append(local) }
+    }
+    private func stopObservingPointer() {
+        movementMonitors.forEach { NSEvent.removeMonitor($0) }
+        movementMonitors.removeAll()
+    }
     private func repairActiveVisibility() {
         guard active, position != .none, !model.dragging else { return }
         let anchor = CGPoint(x: panel.frame.midX, y: panel.frame.minY + 34 + model.pillHeight / 2)
-        let target = activeScreenFrame()
-        if overlayNeedsVisibilityRepair(isVisible: panel.isVisible, isOnActiveSpace: panel.isOnActiveSpace,
+        // A Space switch can move the panel under a stationary pointer
+        // without delivering mouseEntered or mouseExited.
+        updatePointer()
+        // Mirrored panels already cover every screen. Avoid polling other
+        // apps for their focused windows while the microphone is idle.
+        let target = model.phase == "idle" ? lastTargetScreen : activeScreenFrame()
+        let others = screenFrames().filter { $0 != target }
+        let needsRepair = target != nil && (others.count != mirrors.count ||
+            zip(others, mirrors).contains { frame, window in
+                !window.isVisible || !window.isOnActiveSpace || !window.occlusionState.contains(.visible)
+                    || !frame.contains(CGPoint(x: window.frame.midX, y: window.frame.minY + 35))
+            })
+        if needsRepair || overlayNeedsVisibilityRepair(isVisible: panel.isVisible && panel.occlusionState.contains(.visible), isOnActiveSpace: panel.isOnActiveSpace,
                                         alpha: panel.alphaValue, anchor: anchor, targetScreen: target) {
             reassertActiveVisibility(targetFrame: target)
         }
@@ -710,22 +881,36 @@ private final class NativeOverlayController {
         visibilityTimer = timer
     }
 
-    func reassertActiveVisibility(targetFrame: CGRect? = nil) {
+    private func clearMirrors() {
+        mirrors.forEach { $0.orderOut(nil) }
+        mirrors.removeAll()
+    }
+
+    func reassertActiveVisibility(targetFrame: CGRect? = nil, appearing: Bool = false) {
         guard active, position != .none else { return }
         let anchor = CGPoint(x: panel.frame.midX, y: panel.frame.minY + 34 + model.pillHeight / 2)
         let frames = screenFrames()
-        if let frame = targetFrame ?? activeScreenFrame() {
+        if let frame = targetFrame ?? activeScreenFrame() ?? frames.first {
             lastTargetScreen = frame
-            if !frame.contains(anchor) {
+            if let point = relativePosition {
+                panel.setFrameOrigin(lillOrigin(point, in: frame))
+            } else if !frame.contains(anchor) {
                 panel.setFrameOrigin(position.origin(in: frame, panelSize: panel.frame.size))
             }
-        } else if !frames.contains(where: { $0.contains(anchor) }), let frame = frames.first {
-            lastTargetScreen = frame
-            panel.setFrameOrigin(position.origin(in: frame, panelSize: panel.frame.size))
+        }
+        let others = frames.filter { $0 != lastTargetScreen }
+        while mirrors.count > others.count { mirrors.removeLast().orderOut(nil) }
+        while mirrors.count < others.count { mirrors.append(Self.makePanel(model: model)) }
+        for (frame, window) in zip(others, mirrors) {
+            window.setFrameOrigin(relativePosition.map { lillOrigin($0, in: frame) } ?? position.origin(in: frame, panelSize: window.frame.size))
+            Self.applyPolicy(window)
+            presentPanel(window)
         }
         applyVisibilityPolicy()
         presentPanel(panel)
-        animateAppearance(appearing: false)
+        observePointer()
+        updatePointer()
+        animateAppearance(appearing: appearing)
     }
 
     init(
@@ -736,34 +921,7 @@ private final class NativeOverlayController {
         self.presentPanel = presentPanel
         self.screenFrames = screenFrames
         self.activeScreenFrame = activeScreenFrame
-        panel = ActiveOverlayPanel(
-            contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.title = "Lillo dictation"
-        panel.setAccessibilityLabel("Lillo dictation")
-        panel.setAccessibilityCustomActions([
-            NSAccessibilityCustomAction(name: "Cancel dictation", handler: {
-                guard let cancelCallback else { return false }
-                cancelCallback(); return true
-            }),
-            NSAccessibilityCustomAction(name: "Recenter The Lill", handler: {
-                guard let resetPositionCallback else { return false }
-                resetPositionCallback(); return true
-            })
-        ])
-        drag.panel = panel
-        applyVisibilityPolicy()
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.acceptsMouseMovedEvents = true
-        panel.contentView = NativeOverlayHostingView(model: model, drag: drag)
-        panel.orderOut(nil)
+        panel = Self.makePanel(model: model, drag: drag)
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -780,7 +938,41 @@ private final class NativeOverlayController {
         }
     }
 
+    private static func makePanel(model: OverlayModel, drag: OverlayDragCoordinator = OverlayDragCoordinator()) -> NSPanel {
+        let panel = ActiveOverlayPanel(
+            contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Lillo dictation"
+        panel.setAccessibilityLabel("Lillo dictation")
+        panel.setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Cancel dictation", handler: {
+                guard cancelCallback != nil else { return false }
+                closeLill(); return true
+            }),
+            NSAccessibilityCustomAction(name: "Recenter The Lill", handler: {
+                guard let resetPositionCallback else { return false }
+                resetPositionCallback(); return true
+            })
+        ])
+        drag.panel = panel
+        applyPolicy(panel)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.ignoresMouseEvents = true
+        panel.acceptsMouseMovedEvents = true
+        panel.contentView = NativeOverlayHostingView(model: model, drag: drag)
+        panel.orderOut(nil)
+        return panel
+    }
+
     deinit {
+        stopObservingPointer()
         visibilityTimer?.invalidate()
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
@@ -788,10 +980,14 @@ private final class NativeOverlayController {
 
     func show(phase: String) {
         active = true
-        keepActiveVisibility()
+        if visibilityTimer == nil { keepActiveVisibility() }
         visibilityGeneration += 1
-        pastedHide?.cancel()
+        pastedHide?.invalidate()
+        model.hoverOwner = nil
+        model.hoveredAction = nil
+        model.hovered = false
         model.phase = phase
+        if phase == "idle" { model.hovered = false; model.dragging = false }
         do {
             // Clear queued transcript and backdrop on every phase transition.
             wordWork?.cancel()
@@ -804,18 +1000,16 @@ private final class NativeOverlayController {
         if position != .none {
             let appearing = !panel.isVisible
             if appearing { panel.alphaValue = 0 }
-            applyVisibilityPolicy()
-            presentPanel(panel)
-            animateAppearance(appearing: appearing)
-        } else { panel.orderOut(nil) }
+            reassertActiveVisibility(appearing: appearing)
+        } else { clearMirrors(); panel.orderOut(nil) }
         if phase == "pasted" {
             let generation = visibilityGeneration
-            let work = DispatchWorkItem { [weak self] in
+            let work = Timer(timeInterval: 1.6, repeats: false) { [weak self] _ in
                 guard let self, self.visibilityGeneration == generation else { return }
-                self.hide()
+                self.show(phase: "idle")
             }
             pastedHide = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+            RunLoop.main.add(work, forMode: .common)
         }
     }
 
@@ -828,12 +1022,15 @@ private final class NativeOverlayController {
     }
 
     func hide() {
+        clearMirrors()
         active = false
+        panel.ignoresMouseEvents = true
+        stopObservingPointer()
         visibilityTimer?.invalidate()
         visibilityTimer = nil
         visibilityGeneration += 1
         let generation = visibilityGeneration
-        pastedHide?.cancel()
+        pastedHide?.invalidate()
         wordWork?.cancel()
         wordWork = nil
         wordQueue.removeAll()
@@ -901,7 +1098,43 @@ func ribbonTranscriptAddition(previous: [String], next: [String]) -> [String]? {
     return nil
 }
 
+
 private var controller: NativeOverlayController?
+
+private func closeLill() {
+    guard let controller else { return }
+    if controller.model.phase == "idle" || controller.model.phase == "pasted" {
+        controller.hide()
+    } else {
+        cancelCallback?()
+    }
+}
+
+// Percentages refer to the visible pill, not the invisible panel margins.
+// Leave room for the expanded recording controls on either side.
+func lillOrigin(_ point: CGPoint, in frame: CGRect) -> CGPoint {
+    let edge = min(frame.width / 2, 135)
+    return CGPoint(x: frame.minX + edge + max(0, frame.width - 2 * edge) * min(1, max(0, point.x)) - panelWidth / 2,
+                   y: frame.minY + 2 + max(0, frame.height - 52) * min(1, max(0, point.y)) - 34)
+}
+
+public func lilloRelativePosition(x: Double, y: Double) -> CGPoint? {
+    let origin = CGPoint(x: x - panelExtraX, y: (NSScreen.screens.first?.frame.height ?? 1080) - y + panelExtraTop - panelHeight)
+    let anchor = CGPoint(x: origin.x + panelWidth / 2, y: origin.y + 34)
+    guard let frame = (NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main)?.visibleFrame else { return nil }
+    return CGPoint(x: min(1, max(0, (anchor.x - frame.minX - 135) / max(1, frame.width - 270))),
+                   y: min(1, max(0, (anchor.y - frame.minY - 2) / max(1, frame.height - 52))))
+}
+
+public func lilloSetRelativePosition(_ point: CGPoint?) {
+    onMain {
+        controller?.relativePosition = point
+        if point == nil { lilloNativeOverlayRecenter() }
+        if controller?.active == false && controller?.model.phase == "idle" { controller?.show(phase: "idle") }
+        controller?.reassertActiveVisibility()
+    }
+}
+
 
 public func lilloNativeOverlayRecenter() {
     onMain {
@@ -953,6 +1186,26 @@ public func lilloNativeOverlaySetCallbacks(
     cancelCallback = cancel
     savePositionCallback = savePosition
     resetPositionCallback = resetPosition
+}
+
+public func lilloSetActions(dictate: @escaping () -> Void, meeting: @escaping () -> Void) {
+    actionCallback = { action in
+        switch action {
+        case .dictate: dictate()
+        case .meeting: meeting()
+        }
+    }
+}
+
+public func lilloSetMeetingActive(_ active: Bool) {
+    onMain { controller?.model.meetingActive = active }
+}
+
+public func lilloNativeOverlaySetScale(_ scale: Double) {
+    onMain {
+        if controller == nil { controller = NativeOverlayController() }
+        controller?.model.scale = scale.isFinite ? min(1, max(0.5, scale)) : 1
+    }
 }
 
 @_cdecl("lillo_native_overlay_create")
@@ -1040,7 +1293,11 @@ public func lilloNativeOverlayDiagnostics() -> [String: Double] {
     guard Thread.isMainThread, let controller else { return [:] }
     let view = controller.panel.contentView as? NativeOverlayHostingView
     let panel = controller.panel as? ActiveOverlayPanel
-    return ["visible": controller.panel.isVisible ? 1 : 0,
+    return ["idle": controller.model.phase == "idle" ? 1 : 0, "scale": controller.model.scale,
+            "visible": controller.panel.isVisible ? 1 : 0,
+            "mic_hovered": controller.model.hoveredAction == .dictate ? 1 : 0,
+            "meeting_hovered": controller.model.hoveredAction == .meeting ? 1 : 0,
+            "click_through": controller.panel.ignoresMouseEvents ? 1 : 0,
             "active": controller.active ? 1 : 0,
             "alpha": controller.panel.alphaValue,
             "joins_all_applications": controller.panel.collectionBehavior.contains(.canJoinAllApplications) ? 1 : 0,
