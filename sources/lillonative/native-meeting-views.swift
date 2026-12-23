@@ -47,12 +47,18 @@ struct NativeMeetingRow: View {
     @State private var title = ""
     @FocusState private var editing: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 12) {
             TextField("Meeting title", text: $title).textFieldStyle(.plain).focused($editing)
                 .lilloTrailingTextFade()
                 .onSubmit { Task { await meetings.edit(record, title: title) } }
                 .accessibilityHint("Edit the meeting title inline")
-            Text(status).font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+            HStack(spacing: 6) {
+                if meetings.activeID == record.id { Circle().fill(.red).frame(width: 7, height: 7) }
+                else if meetings.startingID == record.id || meetings.generatingNotesID == record.id || meetings.processingID == record.id {
+                    ProgressView().controlSize(.mini)
+                }
+                Text(status).font(NativeTypography.caption).foregroundStyle(.lilloSecondary).lineLimit(1).fixedSize()
+            }
         }.padding(.vertical, 5).contentShape(Rectangle())
             .onAppear { title = record.title }
             .onChange(of: record.title) { _, value in if !editing { title = value } }
@@ -65,85 +71,119 @@ struct NativeMeetingRow: View {
         if meetings.activeID == record.id { return "Recording" }
         if meetings.generatingNotesID == record.id { return "Writing summary…" }
         if meetings.notesQueue.contains(record.id) { return "Summary queued" }
-        if meetings.processingID == record.id { return "Transcribing · \(record.segments.count) sections saved" }
-        if meetings.pendingIDs.contains(record.id) { return "Queued · recording saved" }
+        if meetings.processingID == record.id { return "Transcribing…" }
+        if meetings.pendingIDs.contains(record.id) { return "Queued" }
         if record.status == .recording || record.status == .transcribing { return "Interrupted · recording saved" }
-        return record.status == .complete ? record.created.formatted(date: .abbreviated, time: .shortened) : "Audio saved · resume transcription"
+        return record.status == .complete ? record.created.formatted(date: .abbreviated, time: .shortened) : "Ready to transcribe"
     }
 }
 
 struct NativeMeetingDetail: View {
     let record: NativeMeeting
     @ObservedObject var meetings: NativeMeetingModel = .shared
+    var inline = false
     var onDeleted: () -> Void = {}
+    @State var transcriptSelected = false
+    @AppStorage("meetingDisplayName") private var meetingName = ""
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            NativeMeetingDetailHeader(record: record, meetings: meetings, onDeleted: onDeleted)
-            if !record.segments.contains(where: { $0.source == "imported" }) {
-            HStack {
-                Button("Show recordings", systemImage: "folder") { NSWorkspace.shared.open(record.directory) }
+        VStack(alignment: .leading, spacing: 16) {
+            if !inline { NativeMeetingDetailHeader(record: record, meetings: meetings, onDeleted: onDeleted) }
+            if record.status == .complete && !record.segments.isEmpty {
+                HStack {
+                    HStack(spacing: 20) {
+                        ForEach([false,true], id: \.self) { transcript in
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) { transcriptSelected = transcript }
+                            } label: {
+                                Text(transcript ? "Transcript" : "Summary").font(NativeTypography.body())
+                                    .foregroundStyle(transcriptSelected == transcript ? NativePalette.text(scheme) : NativePalette.secondary(scheme))
+                                    .padding(.vertical, 9)
+                                    .overlay(alignment: .bottom) {
+                                        if transcriptSelected == transcript { Capsule().fill(NativePalette.text(scheme)).frame(height: 2) }
+                                    }
+                            }.buttonStyle(NativePlainButtonStyle())
+                                .accessibilityAddTraits(transcriptSelected == transcript ? .isSelected : [])
+                        }
+                    }
+                    Spacer()
+                    if !record.segments.contains(where: { $0.source == "imported" }) {
+                        Button { NSWorkspace.shared.open(record.directory) } label: { Image(systemName: "folder") }
+                            .buttonStyle(NativePlainButtonStyle()).help("Show recordings").accessibilityLabel("Show recordings")
+                    }
+                }
+                if transcriptSelected { transcript }
+                else { MeetingSummary(record: record, meetings: meetings) }
+            } else if meetings.activeID != record.id && meetings.startingID != record.id {
+                if let error = record.error { Text(error).font(NativeTypography.detail).foregroundStyle(.lilloSecondary) }
                 if meetings.processingID == record.id {
                     Button("Pause transcription") { meetings.pauseTranscription() }
-                } else if record.status != .complete, meetings.activeID != record.id {
+                } else if !meetings.pendingIDs.contains(record.id) {
                     Button("Resume transcription", systemImage: "arrow.clockwise") { meetings.transcribe(record) }
                 }
-            }.buttonStyle(NativeBorderlessButtonStyle())
+                if !record.segments.isEmpty { transcript }
+                Button("Show recordings", systemImage: "folder") { NSWorkspace.shared.open(record.directory) }
+                    .buttonStyle(NativeBorderlessButtonStyle())
             }
-            if let error = record.error { Text(error).font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary) }
-            if record.status == .complete && !record.segments.isEmpty {
-                MeetingSummary(record: record, meetings: meetings)
-            }
-            NativeTranscriptHeading(title: record.title, transcript: record.transcript)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 16)
+    }
+    private var transcript: some View {
+        VStack(alignment: .leading, spacing: 12) {
             if !record.segments.contains(where: { $0.source == "imported" }) {
-            HStack {
-                if meetings.speakerAnalysisID == record.id {
-                    ProgressView().controlSize(.small)
-                    Text("Identifying speakers")
-                    Button("Cancel") { meetings.cancelSpeakerAnalysis() }.buttonStyle(NativeBorderlessButtonStyle())
-                } else {
-                    Button("Identify speakers", systemImage: "person.2") { meetings.identifySpeakers(record) }
-                        .buttonStyle(NativeBorderlessButtonStyle())
-                        .disabled(record.status != .complete || meetings.speakerAnalysisID != nil)
-                }
-            }
-            Text("Optional local analysis. Downloads a speaker model on first use; leaves your transcript unchanged.")
-                .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
-            if let error = meetings.speakerError { Text(error).font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
-            if let error = meetings.speakerReadError { Text(error).font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
-            if let evidence = meetings.speakerEvidence[record.id] {
-                DisclosureGroup("Speaker timeline") {
-                    Text("Labels are separate per track. Add a name only when you know the voice; press Return to save. Names do not change the transcript.")
-                        .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(Set(evidence.intervals.map(\.speakerKey))).sorted(), id: \.self) { key in
-                                NativeSpeakerNameRow(speakerKey: key, savedName: meetings.speakerNames[record.id]?[key]) { name in
-                                    await meetings.renameSpeaker(id: record.id, speaker: meetings.speakerNames[record.id]?[key] ?? key, name: name)
-                                }.id("\(key):\(evidence.created.timeIntervalSinceReferenceDate)")
-                                    .disabled(meetings.speakerAnalysisID != nil)
-                            }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        if meetings.speakerAnalysisID == record.id {
+                            ProgressView().controlSize(.small)
+                            Text("Identifying speakers")
+                            Button("Cancel") { meetings.cancelSpeakerAnalysis() }.buttonStyle(NativeBorderlessButtonStyle())
+                        } else {
+                            Button(meetings.speakerEvidence[record.id] == nil ? "Identify speakers" : "Identify speakers again", systemImage: "person.2.wave.2") { meetings.identifySpeakers(record) }
+                                .buttonStyle(NativeControlButtonStyle())
+                                .disabled(record.status != .complete || meetings.speakerAnalysisID != nil)
                         }
-                    }.scrollIndicators(.hidden).background(NativeScrollChrome()).frame(maxHeight: 160)
-                    if evidence.timingIsEstimated { Text("Timing is approximate for this recovered recording.").font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
-                    if evidence.intervals.isEmpty { Text("No speaker intervals were detected.").font(NativeTypography.caption) }
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(evidence.intervals) { interval in
-                                HStack {
-                                    Text("\(interval.start, specifier: "%.1f")–\(interval.end, specifier: "%.1f") s").monospacedDigit()
-                                    Text("\(interval.track == "microphone" ? "Microphone" : "System audio") · \(meetings.speakerNames[record.id]?[interval.speakerKey] ?? interval.speaker)")
-                                }.font(NativeTypography.caption)
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.scrollIndicators(.hidden).background(NativeScrollChrome()).frame(maxHeight: 200)
+                    }
+                    Text("Groups voices by when they spoke. You can add names afterward. The first run downloads a model to this Mac.")
+                        .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+                    if let error = meetings.speakerError { Text(error).font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
+                    if let error = meetings.speakerReadError { Text(error).font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
+                    if let evidence = meetings.speakerEvidence[record.id] {
+                        DisclosureGroup("Names and speaker timeline") {
+                            Text("Press Return to save a name.")
+                                .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    ForEach(Array(Set(evidence.intervals.map(\.speakerKey))).sorted(), id: \.self) { key in
+                                        NativeSpeakerNameRow(speakerKey: key, savedName: meetings.speakerNames[record.id]?[key]) { name in
+                                            await meetings.renameSpeaker(id: record.id, speaker: meetings.speakerNames[record.id]?[key] ?? key, name: name)
+                                        }.id("\(key):\(evidence.created.timeIntervalSinceReferenceDate)")
+                                            .disabled(meetings.speakerAnalysisID != nil)
+                                    }
+                                }
+                            }.scrollIndicators(.hidden).background(NativeScrollChrome()).frame(maxHeight: 160)
+                            if evidence.timingIsEstimated { Text("Timing is approximate for this recovered recording.").font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
+                            if evidence.intervals.isEmpty { Text("No speaker intervals were detected.").font(NativeTypography.caption) }
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    ForEach(evidence.intervals) { interval in
+                                        HStack {
+                                            Text("\(interval.start, specifier: "%.1f")–\(interval.end, specifier: "%.1f") s").monospacedDigit()
+                                            Text(SpeakerLabels.label(key: interval.speakerKey, names: meetings.speakerNames[record.id] ?? [:], me: meetingName))
+                                        }.font(NativeTypography.caption)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }.scrollIndicators(.hidden).background(NativeScrollChrome()).frame(maxHeight: 200)
+                        }
+                    }
                 }
-            }
             }
             if record.segments.isEmpty {
                 Text("Your recording is saved. Transcript sections appear here as they finish.").foregroundStyle(.lilloSecondary)
             } else {
                 NativeMeetingTranscriptEditor(meetingID: "native:" + record.id.uuidString,
-                    sourceText: record.transcript, directory: meetings.dataDirectory)
+                    sourceText: record.transcript, directory: meetings.dataDirectory,
+                    title: record.title, segments: record.segments,
+                    intervals: meetings.speakerEvidence[record.id]?.intervals ?? [],
+                    names: meetings.speakerNames[record.id] ?? [:], me: meetingName)
             }
         }
         .task(id: record.id) { await meetings.loadSpeakerEvidence(id: record.id) }
@@ -162,7 +202,7 @@ struct NativeMeetingDetailHeader: View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             TextField("Meeting title", text: $title)
                 .textFieldStyle(.plain)
-                .font(NativeTypography.heading(24))
+                .font(NativeTypography.section)
                 .lilloTrailingTextFade()
                 .focused($editing)
                 .onSubmit { save() }
@@ -211,7 +251,7 @@ struct NativeSpeakerNameRow: View {
     }
     var body: some View {
         HStack(spacing: 16) {
-            Text(speakerKey).font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+            Text(SpeakerLabels.description(speakerKey)).font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
             TextField("Add name", text: $draft).textFieldStyle(.plain)
                 .accessibilityLabel("Name for \(speakerKey)")
                 .focused($focused).disabled(saving)
@@ -228,34 +268,66 @@ struct NativeSpeakerNameRow: View {
     }
 }
 
+struct SummaryLine: Equatable {
+    let text: String
+    let level: Int
+    var heading: Bool { level > 0 }
+    var size: CGFloat { level == 1 ? 27 : level == 2 ? 22 : 18 }
+    let bullet: Bool
+    static func parse(_ input: String) -> [SummaryLine] {
+        input.split(whereSeparator: \.isNewline).compactMap { source in
+            var line = String(source).trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, !line.hasPrefix("```"), !["---","***","___"].contains(line) else { return nil }
+            let depth = line.prefix(while: { $0 == "#" }).count
+            let subtitle = line.hasPrefix("**") && line.hasSuffix("**")
+            line = line.replacingOccurrences(of: #"^#{1,6}\s*|^>\s*"#, with: "", options: .regularExpression)
+            let before = line
+            line = line.replacingOccurrences(of: #"^(?:[-*+•]|\d+[.)])\s+|^\[[ xX]\]\s*"#, with: "", options: .regularExpression)
+            let bullet = line != before
+            line = line.replacingOccurrences(of: #"^\[[ xX]\]\s*"#, with: "", options: .regularExpression)
+            if let inline = try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                line = String(inline.characters)
+            }
+            let label = line.trimmingCharacters(in: CharacterSet(charactersIn: ": ")).lowercased()
+            if label == "summary" || label == "meeting summary" { return nil }
+            let section = ["decisions","next steps","action items","open questions","key points","progress","blockers","commitments","discussion","feedback","check-in","follow-up","customer needs","objections","candidate background","evidence","concerns"].contains(label)
+            let level = depth > 0 ? min(depth, 3) : section ? 2 : subtitle ? 3 : 0
+            return line.isEmpty ? nil : SummaryLine(text: line, level: level, bullet: bullet)
+        }
+    }
+}
+
 private struct MeetingSummary: View {
     let record: NativeMeeting
     @ObservedObject var meetings: NativeMeetingModel
-    @State private var draft = ""
+    @State private var lines: [SummaryLine] = []
+    @State private var loading = true
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Meeting summary").font(NativeTypography.body(14, weight: .semibold))
-                Spacer()
-                if meetings.generatingNotesID == record.id {
-                    ProgressView().controlSize(.small)
-                    Button("Cancel") { meetings.cancelNotes() }
-                } else if meetings.notesQueue.contains(record.id) {
-                    Text("Queued")
-                } else if draft.isEmpty {
-                    Button("Generate summary") { meetings.generateNotes(record) }
-                        .disabled(meetings.generatingNotesID != nil)
-                }
-            }.buttonStyle(NativeBorderlessButtonStyle())
-            if !draft.isEmpty {
-                Text(draft).font(NativeTypography.body(13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 9) {
+            if meetings.generatingNotesID == record.id {
+                HStack { ProgressView().controlSize(.small); Text("Writing summary…"); Spacer()
+                    Button("Cancel") { meetings.cancelNotes() }.buttonStyle(NativeBorderlessButtonStyle()) }
+            } else if meetings.notesQueue.contains(record.id) {
+                Label("Summary queued", systemImage: "clock").foregroundStyle(.lilloSecondary)
+            } else if loading { ProgressView().controlSize(.small) }
+            else if lines.isEmpty {
+                Button("Generate summary", systemImage: "sparkles") { meetings.generateNotes(record) }.buttonStyle(NativeControlButtonStyle()).disabled(meetings.generatingNotesID != nil)
+            }
+            ForEach(lines.indices, id: \.self) { index in
+                let line = lines[index]
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if line.bullet { Text("•").foregroundStyle(.lilloSecondary) }
+                    Text(verbatim: line.text).font(line.heading ? NativeTypography.heading(line.size) : NativeTypography.body())
+                        .lineSpacing(4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .accessibilityAddTraits(line.heading ? .isHeader : [])
+                }.padding(.top, line.heading && index > 0 ? 14 : 0)
             }
             if !record.notes.isEmpty {
-                Text("My notes").font(NativeTypography.body(14, weight: .semibold))
-                Text(record.notes).textSelection(.enabled)
+                DisclosureGroup("My notes") { Text(verbatim: record.notes).textSelection(.enabled) }
             }
         }.task(id: meetings.draftVersion) {
-            do { draft = try await meetings.generatedDraft(for: record.id) }
+            defer { loading = false }
+            do { lines = SummaryLine.parse(try await meetings.generatedDraft(for: record.id)) }
             catch { if !Task.isCancelled { meetings.error = error.localizedDescription } }
         }
     }

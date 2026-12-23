@@ -12,10 +12,10 @@ struct NativeMeetingSurface: ViewModifier {
     @State private var hovered = false
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        content.padding(.horizontal, 14).padding(.vertical, 9)
-            .contentShape(RoundedRectangle(cornerRadius: 14))
-            .background(Color.primary.opacity(hovered ? 0.035 : 0), in: RoundedRectangle(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(NativePalette.line(scheme), lineWidth: 1).allowsHitTesting(false) }
+        content.padding(.horizontal, 22).padding(.vertical, 15)
+            .contentShape(Rectangle())
+            .background(NativePalette.text(scheme).opacity(hovered ? 0.025 : 0))
+            .overlay(alignment: .bottom) { NativeDivider().allowsHitTesting(false) }
             .environment(\.nativeMeetingHovered, hovered)
             .onHover { hovered = $0 }
     }
@@ -59,6 +59,7 @@ struct NativeContentFade: ViewModifier {
 enum NativePage: String, CaseIterable, Identifiable {
     case general = "General", models = "Models", meetings = "Meetings"
     case appearance = "Appearance", advanced = "Advanced", polishing = "Polishing", history = "History"
+    case mcp = "MCP"
     var id: Self { self }
     var symbol: String {
         switch self {
@@ -69,6 +70,7 @@ enum NativePage: String, CaseIterable, Identifiable {
         case .advanced: "gearshape"
         case .polishing: "sparkles"
         case .history: "clock.arrow.circlepath"
+        case .mcp: "puzzlepiece.extension"
         }
     }
     var originalIcon: String {
@@ -80,6 +82,7 @@ enum NativePage: String, CaseIterable, Identifiable {
         case .advanced: "Cog"
         case .polishing: "WandSparkles"
         case .history: "History"
+        case .mcp: "MCP"
         }
     }
 }
@@ -90,7 +93,7 @@ struct NativeWorkspaceView: View {
     @State private var page: NativePage = .general
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
+            ScrollView { VStack(alignment: .leading, spacing: 3) {
                 NativeBrand().frame(width: 94, height: 27).padding(.leading, 11).padding(.top, 69).padding(.bottom, 25)
                 ForEach(NativePage.allCases) { item in
                     Button { page = item } label: {
@@ -98,7 +101,7 @@ struct NativeWorkspaceView: View {
                             NativeSidebarIcon(name: item.originalIcon).frame(width: 18, height: 18)
                             Text(item.rawValue)
                         }
-                            .font(NativeTypography.body(14, weight: .medium))
+                            .font(NativeTypography.body())
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 11).frame(height: 39)
                             .contentShape(RoundedRectangle(cornerRadius: 11))
@@ -107,11 +110,12 @@ struct NativeWorkspaceView: View {
                     .accessibilityAddTraits(page == item ? .isSelected : [])
                 }
                 Spacer(minLength: 20)
-            }.padding(.horizontal, 12).padding(.bottom, 18).frame(width: 184).padding(.leading, 7)
-            Rectangle().fill(LinearGradient(colors: [.clear, NativePalette.line(scheme), .clear],
+            }.padding(.horizontal, 12).padding(.bottom, 18).frame(width: 184).padding(.leading, 7) }.scrollIndicators(.hidden).frame(width: 191)
+            Rectangle().fill(LinearGradient(stops: NativeDivider.stops(scheme),
                 startPoint: .top, endPoint: .bottom)).frame(width: 1)
             Group {
                 switch page {
+                case .mcp: NativeMCPView()
                 case .meetings: NativeLibraryView(section: .meetings, embedded: true)
                 case .history: NativeLibraryView(section: .dictations, embedded: true)
                 default: NativeSettingsView(page: page).id(page)
@@ -119,7 +123,7 @@ struct NativeWorkspaceView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(NativeContentFade())
         }
-        .font(NativeTypography.body(13))
+        .font(NativeTypography.body())
         .tint(NativePalette.accent(scheme))
         .toggleStyle(NativeToggleStyle())
         .buttonStyle(NativeControlButtonStyle())
@@ -155,10 +159,16 @@ private struct NativeNavigationStyle: ButtonStyle {
 }
 
 struct NativeBrand: View {
-    private static let image = NativeVisualAssets.image("lillo-official.svg")
+    @Environment(\.colorScheme) private var scheme
+    private static let logo = NativeVisualAssets.image("lillo-museum.svg")
     var body: some View {
-        if let image = Self.image {
-            Image(nsImage: image).resizable().renderingMode(.template).scaledToFit().accessibilityLabel("Lillo")
-        } else { Text("lillo").font(NativeTypography.body(32, weight: .semibold)).accessibilityLabel("Lillo") }
+        Group {
+            if let logo = Self.logo {
+                Image(nsImage: logo).resizable().renderingMode(.template).scaledToFit()
+            } else {
+                Text("lillo").font(NativeTypography.heading(24))
+            }
+        }.foregroundStyle(NativePalette.heading(scheme))
+            .accessibilityElement(children: .ignore).accessibilityLabel("Lillo")
     }
 }

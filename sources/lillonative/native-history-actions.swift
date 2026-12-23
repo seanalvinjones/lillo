@@ -21,7 +21,6 @@ struct NativeHistoryEntry: Identifiable {
     @Published private(set) var edits: [String: HistoryEdit] = [:]
     @Published private(set) var originalFavourites: [String: Bool] = [:]
     @Published private(set) var busy: Set<String> = []
-    @Published var showRemoved = false
     @Published var savedOnly = false
     @Published private(set) var lastRemoved: String?
     @Published var error: String?
@@ -36,7 +35,7 @@ struct NativeHistoryEntry: Identifiable {
     func favourite(_ id: String) -> Bool { edits[id]?.favourite ?? originalFavourites[id] ?? false }
     func entries(native: [NativeHistoryRecord], legacy: [DictationRecord]) -> [NativeHistoryEntry] {
         (native.map(NativeHistoryEntry.init) + legacy.map(NativeHistoryEntry.init))
-            .filter { (edits[$0.id]?.removed ?? false) == showRemoved && (!savedOnly || favourite($0.id)) }
+            .filter { edits[$0.id]?.removed != true && (!savedOnly || favourite($0.id)) }
             .sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
     }
     func update(_ id: String, favourite: Bool? = nil, removed: Bool? = nil) async {
@@ -71,10 +70,10 @@ struct NativeHistoryRowActions: View {
                 Image(systemName: actions.favourite(entry.id) ? "star.fill" : "star").frame(width: 24, height: 24)
             }.buttonStyle(NativePlainButtonStyle()).help(actions.favourite(entry.id) ? "Unsave" : "Save recording")
                 .accessibilityLabel(actions.favourite(entry.id) ? "Unsave recording" : "Save recording")
-            Button { Task { await actions.update(entry.id, removed: !actions.showRemoved) } } label: {
-                Image(systemName: actions.showRemoved ? "arrow.uturn.backward" : "trash").frame(width: 24, height: 24)
-            }.buttonStyle(NativePlainButtonStyle()).help(actions.showRemoved ? "Restore" : "Remove from history")
-                .accessibilityLabel(actions.showRemoved ? "Restore recording" : "Remove from history")
+            Button { Task { await actions.update(entry.id, removed: true) } } label: {
+                Image(systemName: "trash").frame(width: 24, height: 24)
+            }.buttonStyle(NativePlainButtonStyle()).help("Remove from history")
+                .accessibilityLabel("Remove from history")
         }.disabled(actions.busy.contains(entry.id))
     }
 }

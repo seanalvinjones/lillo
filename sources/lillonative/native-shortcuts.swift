@@ -16,12 +16,58 @@ enum NativeAppConflict {
     }
 }
 
+// Only borrow the Emoji action. Do not change Dictation, input sources,
+// or a choice the user made after Lillo started.
+struct GlobeOverride {
+    var read: () -> Int32?
+    var write: (Int32) -> Void
+    var owned: Bool
+    var remember: (Bool) -> Void
+
+    mutating func setEnabled(_ enabled: Bool) {
+        guard let current = read() else { return }
+        if owned && current != 0 { owned = false; remember(false) }
+        if enabled && current == 2 {
+            remember(true)
+            write(0)
+            owned = read() == 0
+            if !owned { remember(false) }
+        } else if !enabled && owned && current == 0 {
+            write(2)
+            if read() == 2 { owned = false; remember(false) }
+        }
+    }
+
+    static func live() -> GlobeOverride? {
+        // Resolve at runtime so a missing macOS API leaves Fn handling intact.
+        guard let lib = dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_LAZY),
+              let getter = dlsym(lib, "TISGetFnUsageType"),
+              let setter = dlsym(lib, "TISUpdateFnUsageType") else { return nil }
+        let get = unsafeBitCast(getter, to: (@convention(c) () -> Int32).self)
+        let set = unsafeBitCast(setter, to: (@convention(c) (Int32) -> Void).self)
+        let key = "nativeBorrowedEmojiAction"
+        let defaults = UserDefaults.standard
+        return GlobeOverride(read: {
+            let domain = "com.apple.HIToolbox" as CFString
+            CFPreferencesAppSynchronize(domain)
+            let stored = CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? NSNumber
+            return stored?.int32Value ?? get()
+        }, write: { set($0) }, owned: defaults.bool(forKey: key), remember: {
+            defaults.set($0, forKey: key)
+            defaults.synchronize()
+        })
+    }
+}
+
 @MainActor
 final class NativeShortcuts {
+    private var globeOverride: GlobeOverride?
+    private var globeDeadline: TimeInterval = 0
+    private var globeDown = false
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var hold = HoldShortcut(Shortcut("fn")!)
-    private var gesture = DictationGesture(doubleTapInterval: NSEvent.doubleClickInterval)
+    private var gesture = DictationGesture(quickTapDuration: 0.38, doubleTapInterval: max(0.5, NSEvent.doubleClickInterval))
     private var releaseWork: Task<Void, Never>?
     var holdToTalk: Bool {
         get { gesture.holdToTalk }
@@ -31,6 +77,7 @@ final class NativeShortcuts {
     var cancel = Shortcut("escape")!
     var meeting = Shortcut("option+shift+m")!
     var onMeeting: () -> Void = {}
+    var onCopy: (NativeCopyCommands.Kind) -> Void = { _ in }
     var onStart: () -> Void = {}
     var onStop: () -> Void = {}
     var onSkip: () -> Bool = { false }
@@ -73,7 +120,7 @@ final class NativeShortcuts {
         hold = HoldShortcut(binding)
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
         let context = Unmanaged.passUnretained(self).toOpaque()
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+        guard let tap = CGEvent.tapCreate(tap: binding.key == nil && binding.modifiers == .fn ? .cghidEventTap : .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(mask), callback: { _, type, event, context in
                 guard let context else { return Unmanaged.passUnretained(event) }
                 // Installed on the main run loop; no polling or foreign-thread state mutation.
@@ -89,20 +136,33 @@ final class NativeShortcuts {
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        if eventTapActive {
+            if globeOverride == nil { globeOverride = GlobeOverride.live() }
+            globeOverride?.setEnabled(binding.key == nil && binding.modifiers == .fn)
+        }
     }
 
     func disable() {
+        globeOverride?.setEnabled(false)
+        globeDown = false
+        globeDeadline = 0
         if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil; source = nil; hold.reset(); resetRecordingIntent()
     }
 
+    func recoverShortcutTap(timeout: Bool, restored: Bool) {
+        hold.reset()
+        if timeout && restored && gesture.latched { return }
+        let wasRecording = gesture.active
+        resetRecordingIntent()
+        if wasRecording { onStop() }
+    }
+
     func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            let wasRecording = gesture.active
-            hold.reset(); resetRecordingIntent()
-            if wasRecording { onStop() }
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            recoverShortcutTap(timeout: type == .tapDisabledByTimeout, restored: eventTapActive)
             return false
         }
         let flags = event.flags
@@ -119,6 +179,32 @@ final class NativeShortcuts {
             if meeting.matches(key: key, modifiers: mods) { onMeeting(); return true }
             if skip.matches(key: key, modifiers: mods), onSkip() { return true }
             if cancel.matches(key: key, modifiers: mods), onCancel() { return true }
+        }
+        if type == .keyDown, mods == [.command, .option, .shift], let key,
+           (key == 2 || key == 46), !hold.shortcut.matches(key: key, modifiers: mods) {
+            if !repeated { onCopy(key == 2 ? .dictation : .meeting) }
+            return true
+        }
+        // Only the physical Globe key owns this gesture. Navigation keys
+        // can carry the Fn flag and other modifiers can change while held.
+        if hold.shortcut.key == nil, hold.shortcut.modifiers == .fn {
+            // Apple keyboards can send a separate Globe down/up after Fn.
+            // Consume that pair only for an Fn gesture we actually handled.
+            let now = ProcessInfo.processInfo.systemUptime
+            if key == 179 {
+                if type == .keyDown && now <= globeDeadline { globeDown = true }
+                guard globeDown else { return false }
+                if type == .keyUp { globeDown = false; globeDeadline = 0 }
+                return true
+            }
+            guard event.getIntegerValueField(.keyboardEventKeycode) == 63 else { return false }
+            let pressed = type == .flagsChanged ? mods.contains(.fn) : type == .keyDown
+            guard hold.held || (pressed && mods.subtracting(.fn).isEmpty) else { return false }
+            globeDeadline = now + 0.5
+            if let action = hold.update(key: nil, down: pressed, modifiers: pressed ? .fn : []) {
+                recordingGesture(action)
+            }
+            return true
         }
         switch hold.update(key: key, down: down, modifiers: mods, repeatKey: repeated) {
         case .start: recordingGesture(.start); return true

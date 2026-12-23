@@ -24,7 +24,7 @@ import LilloCore
                   !meetings.starting, !meetings.stopping, meetings.pendingIDs.isEmpty,
                   NativeModelSettings.shared.preparing == nil,
                   NativeModelSettings.shared.engineAvailable else {
-                return "Finish recording or model preparation before transcribing again."
+                return ""
             }
             return nil
         })
@@ -39,24 +39,42 @@ import LilloCore
     init(recognize: @escaping (URL) async throws -> String, unavailable: @escaping () -> String? = { nil }) {
         self.recognize = recognize; self.unavailable = unavailable
     }
-    func start(_ entry: NativeHistoryEntry, directory: URL) {
+    private var attempted = Set<String>()
+    func recover(_ entries: [NativeHistoryEntry], directory: URL) async {
+        for entry in entries where entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard !stopped, !Task.isCancelled else { return }
+            if attempted.contains(entry.id) { continue }
+            while activeID != nil || unavailable() != nil {
+                guard !stopped, !Task.isCancelled else { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            guard !Task.isCancelled, !attempted.contains(entry.id) else { continue }
+            start(entry, directory: directory, automatic: true)
+            await wait()
+        }
+    }
+    func start(_ entry: NativeHistoryEntry, directory: URL, automatic: Bool = false) {
         guard activeID == nil, !stopped else { return }
-        if let reason = unavailable() { error = reason; return }
+        if let reason = unavailable() { error = reason.isEmpty ? nil : reason; return }
+        attempted.insert(entry.id)
         activeID = entry.id; error = nil
         work = Task {
             defer { activeID = nil; work = nil; revision += 1 }
             do {
+                let store = HistoryEdits(directory: directory)
+                if automatic, let edit = try await store.snapshot()[entry.id], edit.removed || edit.transcript != nil { return }
                 let audio: URL?
                 if let id = entry.legacyID { audio = try await LibraryStore(directory: directory).dictationAudio(id: id) }
                 else { audio = entry.audio }
                 guard let audio, FileManager.default.fileExists(atPath: audio.path) else {
+                    if automatic { return }
                     throw RetryFailure("The recording is unavailable. Your existing transcript is unchanged.")
                 }
                 try Task.checkCancellation()
                 let text = try await recognize(audio).trimmingCharacters(in: .whitespacesAndNewlines)
                 try Task.checkCancellation()
                 guard !text.isEmpty else { throw RetryFailure("No speech was found. Your existing transcript is unchanged.") }
-                _ = try await HistoryEdits(directory: directory).update(id: entry.id, transcript: text)
+                _ = try await store.update(id: entry.id, transcript: text, onlyIfMissing: automatic)
             } catch {
                 if !(error is CancellationError), !Task.isCancelled { self.error = error.localizedDescription }
             }

@@ -3,19 +3,16 @@ import Foundation
 /// CLI workspace writes go through the same native-owned stores as the UI.
 /// The original SQLite library and imported settings remain read-only.
 public actor NativeWorkspaceCommands {
-    public static let operations: Set<String> = ["notes.get", "notes.save", "meeting.rename", "meeting.remove", "speaker.rename", "templates", "search",
-        "snippets.list", "snippets.save", "snippets.remove", "styles.list", "styles.save", "styles.remove"]
+    public static let operations: Set<String> = ["notes.get", "notes.save", "meeting.rename", "meeting.remove", "speaker.rename", "templates", "search"]
     private let library: LibraryStore
     private let edits: LibraryEdits
     private let meetings: NativeMeetings
-    private let writing: WritingPreferencesStore
     private let speakers: MeetingSpeakerAnalysis
     private let recycleRoot: URL?
     public init(directory: URL = LibraryStore.productionDirectory, recycleRoot: URL? = nil) {
         library = LibraryStore(directory: directory)
         edits = LibraryEdits(root: directory.appendingPathComponent("native-library-edits"))
         meetings = NativeMeetings(root: directory.appendingPathComponent("native-meetings"))
-        writing = WritingPreferencesStore(directory: directory)
         speakers = MeetingSpeakerAnalysis(root: directory.appendingPathComponent("native-meetings"), analyze: { _ in throw ReduxFailure.unavailable })
         self.recycleRoot = recycleRoot
     }
@@ -109,34 +106,7 @@ public actor NativeWorkspaceCommands {
                               "enhanced_notes": edit.generatedNotes ?? "", "questions": edit.questions ?? "",
                               "title_override": edit.title as Any? ?? NSNull()] as [String: Any]
                 }
-            default:
-                let original = try await writing.load()
-                var value = original
-                switch operation {
-                case "snippets.list": break
-                case "snippets.save", "snippets.remove":
-                    let trigger = WritingPreferences.normalizeTrigger(try string(payload, "trigger", maximum: 500))
-                    guard !trigger.isEmpty else { throw Failure("Snippet trigger cannot be empty") }
-                    if operation == "snippets.save" { value.snippets[trigger] = try string(payload, "expansion", maximum: 100_000) }
-                    else { value.snippets.removeValue(forKey: trigger) }
-                case "styles.list": break
-                case "styles.save", "styles.remove":
-                    let appID = try string(payload, "app_id", maximum: 500).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if operation == "styles.save" {
-                        guard let style = WritingStyle(rawValue: try string(payload, "style", maximum: 30)) else { throw Failure("Unknown writing style") }
-                        value.styles[appID] = style
-                    } else { value.styles.removeValue(forKey: appID) }
-                default: throw Failure("Unsupported workspace operation")
-                }
-                if value != original {
-                    try Task.checkCancellation()
-                    try await writing.save(value, expected: original)
-                }
-                if operation.hasPrefix("snippets.") {
-                    result = value.snippets.keys.sorted().map { ["trigger": $0, "expansion": value.snippets[$0]!] }
-                } else {
-                    result = value.styles.keys.sorted().map { ["app_id": $0, "style": value.styles[$0]!.rawValue] }
-                }
+            default: throw Failure("Unsupported workspace operation")
             }
             return try JSONSerialization.data(withJSONObject: ["ok": true, "result": result])
         } catch {

@@ -16,8 +16,8 @@ struct NativeModelCatalog: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Transcription Models").font(NativeTypography.heading()).foregroundStyle(NativePalette.heading(scheme))
-                Text("Select a transcription model or download additional models. Different models offer varying levels of accuracy and speed.")
-                    .font(NativeTypography.body(14)).foregroundStyle(.lilloSecondary).fixedSize(horizontal: false, vertical: true)
+                Text("Choose a model for transcription or download one below.")
+                    .font(NativeTypography.body()).foregroundStyle(.lilloSecondary).fixedSize(horizontal: false, vertical: true)
             }
             let filtered = NativeEngines.Model.approved.filter { $0.supports(language: language) }
             VStack(alignment: .leading, spacing: 24) {
@@ -28,23 +28,26 @@ struct NativeModelCatalog: View {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
                                 Text(local ? "Downloaded Models" : "Available to Download")
-                                    .font(NativeTypography.body(14, weight: .medium)).foregroundStyle(.lilloSecondary)
+                                    .font(NativeTypography.body()).foregroundStyle(.lilloSecondary)
                                 Spacer(minLength: 12)
                                 if local {
                                     NativeChoice(title: "Filter by language", selection: $language, options: languageOptions, fixedWidth: 210)
                                 }
                             }
-                            ForEach(group) { model in
-                                NativeModelCard(model: model,
-                                    active: models.selected == model && models.engineAvailable && models.downloaded.contains(model),
-                                    downloaded: models.downloaded.contains(model),
-                                    preparing: models.preparing == model,
-                                    disabled: models.preparing != nil,
-                                    canRemove: models.selected != model && models.preparing == nil,
-                                    preparationLabel: preparationLabel,
-                                    select: { Task { await models.select(model) } },
-                                    remove: { removing = model }, cancel: { models.cancelPreparation() })
-                            }
+                            VStack(spacing: 0) {
+                                ForEach(group) { model in
+                                    if model != group.first { NativeDivider() }
+                                    NativeModelCard(model: model,
+                                        active: models.selected == model && models.engineAvailable && models.downloaded.contains(model),
+                                        downloaded: models.downloaded.contains(model),
+                                        preparing: models.preparing == model,
+                                        disabled: models.preparing != nil,
+                                        canRemove: models.selected != model && models.preparing == nil,
+                                        preparationLabel: preparationLabel,
+                                        select: { Task { await models.select(model) } },
+                                        remove: { removing = model }, cancel: { models.cancelPreparation() })
+                                }
+                            }.modifier(NativeTableSurface())
                         }
                     }
                 }
@@ -106,7 +109,7 @@ struct NativeModelCard: View {
                                     VStack(alignment: .leading, spacing: 4) { name; badge }
                                 }
                                 Text(model.description)
-                                    .font(NativeTypography.body(14)).foregroundStyle(.lilloSecondary)
+                                    .font(NativeTypography.body()).foregroundStyle(.lilloSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             VStack(spacing: 4) {
@@ -143,15 +146,14 @@ struct NativeModelCard: View {
                 }.padding(.horizontal, 16).padding(.bottom, 12)
             }
         }
-        .background(NativePalette.text(scheme).opacity(hovered && !disabled ? 0.06 : active ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(active ? NativePalette.text(scheme).opacity(0.25) : NativePalette.line(scheme), lineWidth: 1) }
+        .background(NativePalette.text(scheme).opacity(hovered && !disabled ? 0.06 : active ? 0.04 : 0))
         .onHover { hovered = $0 }
         .animation(.easeOut(duration: 0.2), value: hovered)
     }
-    private var name: some View { Text(model.label).font(NativeTypography.body(16, weight: .medium)).foregroundStyle(NativePalette.text(scheme)) }
+    private var name: some View { Text(model.label).font(NativeTypography.body(16)).foregroundStyle(NativePalette.text(scheme)) }
     @ViewBuilder private var badge: some View {
         if active {
-            Label("Active", systemImage: "checkmark").font(NativeTypography.body(12, weight: .medium))
+            Label("Active", systemImage: "checkmark").font(NativeTypography.body(12))
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(NativePalette.text(scheme).opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
         }

@@ -17,6 +17,8 @@ public struct NativeMeeting: Codable, Identifiable, Sendable, Hashable {
     public let created: Date
     public let directory: URL
     public var title: String
+    // Only newly recorded, unnamed meetings opt in. Old records stay untouched.
+    public var needsTitle: Bool?
     public var status: Status
     public var segments: [NativeMeetingSegment]
     public var notes: String
@@ -96,7 +98,7 @@ public actor NativeMeetings {
     public func edit(id: UUID, title: String? = nil, notes: String? = nil, questions: String? = nil) throws -> NativeMeeting {
         Self.writeLock.lock(); defer { Self.writeLock.unlock() }
         var meeting = try load(id: id)
-        if let title { meeting.title = title }
+        if let title { meeting.title = title; meeting.needsTitle = false }
         if let notes { meeting.notes = notes }
         if let questions { meeting.questions = questions }
         try save(meeting)
@@ -123,6 +125,17 @@ public actor NativeMeetings {
         meeting.status = status; meeting.segments = segments; meeting.error = error
         try save(meeting)
         return meeting
+    }
+
+    public func applyTitle(id: UUID, expected: String, suggestion: String) throws -> Bool {
+        Self.writeLock.lock(); defer { Self.writeLock.unlock() }
+        var meeting = try load(id: id)
+        guard meeting.needsTitle == true, meeting.title == expected,
+              let title = LocalNotes.shortTitle(suggestion) else { return false }
+        meeting.title = title
+        meeting.needsTitle = false
+        try save(meeting)
+        return true
     }
 
     public func applyGeneratedNotes(id: UUID, expected: String, generated: String) throws -> Bool {

@@ -68,7 +68,7 @@ struct NativeStreamingSetting: View {
     @ObservedObject private var streaming = NativeStreamingDictation.shared
     @ObservedObject private var recording = NativeRecordingModel.shared
     var body: some View {
-        NativeSettingRow(title: "Streaming dictation", description: "Recognize English as you speak using Handy’s local Parakeet engine. Your selected model remains available for meetings and recovery.") {
+        NativeSettingRow(title: "Streaming dictation", description: "Lillo transcribes English as you speak with Parakeet. Meetings use your selected model.") {
             Toggle("Streaming dictation", isOn: $streaming.enabled).labelsHidden()
                 .toggleStyle(NativeToggleStyle(showsLabel: false)).fixedSize()
                 .disabled(recording.phase != .idle || recording.isStarting)

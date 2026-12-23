@@ -36,7 +36,7 @@ struct NativeVocabularyEditor: View {
     @State private var error: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Custom Words").font(NativeTypography.body(14, weight: .medium))
+            Text("Custom Words").font(NativeTypography.body())
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("What Lillo hears").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
@@ -75,7 +75,7 @@ struct NativeVocabularyEditor: View {
                         Task { await model.save(preferences) }
                     } label: { Image(systemName: "xmark").frame(width: 22, height: 22) }
                         .buttonStyle(NativeBorderlessButtonStyle()).accessibilityLabel("Remove " + rule.written)
-                }.font(NativeTypography.body(13))
+                }.font(NativeTypography.detail)
             }
         }.disabled(model.saving)
             .onChange(of: capture.result) { _, value in if let value { spoken = value } }

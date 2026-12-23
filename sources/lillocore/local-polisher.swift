@@ -41,7 +41,7 @@ public struct LocalPolisher: Sendable {
             // instructions only, never microphone audio or a partial transcript.
             // Interactive polish may preempt this single-token preparation.
             let substituted = instructions.contains("${output}")
-            let system = (substituted ? PolishingPrompt.standard.prompt : instructions) + WritingStyle.default.instruction
+            let system = (substituted ? PolishingPrompt.standard.prompt : instructions)
             let prompt = substituted ? instructions.replacingOccurrences(of: "${output}", with: "") : " "
             var options = try Self.options(system: system, input: prompt)
             options["num_predict"] = 1
@@ -53,7 +53,7 @@ public struct LocalPolisher: Sendable {
         }
     }
 
-    public init(model: String = "qwen3:4b-instruct", session: URLSession = .shared, style: WritingStyle = .default, instructions: String? = nil, requests: LocalModelRequests = .shared) {
+    public init(model: String = "qwen3:4b-instruct", session: URLSession = .shared, instructions: String? = nil, requests: LocalModelRequests = .shared) {
         self.generate = { input in
             var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
             request.httpMethod = "POST"
@@ -63,8 +63,8 @@ public struct LocalPolisher: Sendable {
             let usesPlaceholder = template.contains("${output}")
             // Legacy templates include their own Transcript section. Substitute
             // the actual speech there; a prose placeholder can itself be polished.
-            let userText = usesPlaceholder ? template.replacingOccurrences(of: "${output}", with: input) : input
-            let systemText = (usesPlaceholder ? PolishingPrompt.standard.prompt : template) + style.instruction
+            let userText = PolishingPrompt.userInstructions(usesPlaceholder ? template.replacingOccurrences(of: "${output}", with: input) : input, input: input)
+            let systemText = PolishingPrompt.systemInstructions(usesPlaceholder ? PolishingPrompt.standard.prompt : template, input: input)
             request.httpBody = try JSONSerialization.data(withJSONObject: [
                 "model": model, "stream": false, "think": false, "keep_alive": Self.keepAlive,
                 "system": systemText,

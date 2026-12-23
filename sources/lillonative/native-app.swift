@@ -90,7 +90,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Hashable {
 
 enum NativeLibraryCopy {
     static let historyTitle = "History"
-    static let historyHelp = "Missed a paste? Copy it here or use Copy Last Transcription."
+    static let historyHelp = "Missed a paste? Copy it here or use Copy Last Dictation."
 }
 
 @MainActor
@@ -276,6 +276,7 @@ struct NativeLibraryView: View {
     @State private var selectedDictationID: String?
     @State private var query = ""
     @State private var meetingTitle = ""
+    @State private var meetingOptions = false
     @State private var importingTranscript = false
     @State private var visibleHistoryCount = 30
     @StateObject private var historyActions: NativeHistoryActions
@@ -313,7 +314,7 @@ struct NativeLibraryView: View {
             if embedded {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        Text(section == .meetings ? "Meetings" : NativeLibraryCopy.historyTitle).font(NativeTypography.heading())
+                        Text(section == .meetings ? "Meetings" : NativeLibraryCopy.historyTitle).font(NativeTypography.section)
                         Spacer()
                         if section != .meetings && selectedDictationID != nil {
                             Button("Back", systemImage: "chevron.left") {
@@ -347,8 +348,10 @@ struct NativeLibraryView: View {
             if let id { selectedMeetingID = id.uuidString }
         }
         .onChange(of: historyActions.savedOnly) { _, _ in visibleHistoryCount = 30 }
-        .onChange(of: historyActions.showRemoved) { _, _ in visibleHistoryCount = 30 }
         .task { await historyActions.load() }
+        .task(id: missingTranscripts.map(\.id)) {
+            await historyRetry.recover(missingTranscripts, directory: model.directory)
+        }
         .onChange(of: historyRetry.revision) { _, _ in Task { await historyActions.load(); await model.refresh(query: query) } }
         .task(id: query) {
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
@@ -384,34 +387,47 @@ struct NativeLibraryView: View {
     }
 
     private var meetingComposer: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Record meetings and turn conversations into notes.")
-                .font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary)
-            Text("Meeting name").font(NativeTypography.body(13, weight: .medium))
-            TextField("Client call, team sync, interview…", text: $meetingTitle)
-                .textFieldStyle(.plain).padding(.vertical, 8)
-                .disabled(nativeMeetings.activeID != nil || nativeMeetings.starting)
-            NativeDivider()
+        let live = nativeMeetings.activeID != nil
+        let busy = nativeMeetings.starting || nativeMeetings.stopping
+        return HStack(spacing: 12) {
+            if live || busy {
+                if busy { ProgressView().controlSize(.small) }
+                else { Circle().fill(.red).frame(width: 8, height: 8) }
+                Text(nativeMeetings.stopping ? "Saving…" : nativeMeetings.starting ? "Starting…" : "Recording")
+                Spacer()
+            } else {
+                Image(systemName: "magnifyingglass").foregroundStyle(.lilloSecondary)
+                TextField("Search meetings", text: $query).textFieldStyle(.plain)
+            }
+            Button { meetingOptions.toggle() } label: { Image(systemName: "slider.horizontal.3").frame(width: 34, height: 34).contentShape(Circle()) }
+                .buttonStyle(NativePlainButtonStyle()).help("Meeting Options").accessibilityLabel("Meeting Options")
+                .popover(isPresented: $meetingOptions) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Meeting Options").font(NativeTypography.heading())
+                        TextField("Meeting name (optional)", text: $meetingTitle).disabled(live || busy)
+                        Toggle("Ask to record calls", isOn: $promptForMeetings)
+                        Toggle("Summarize automatically", isOn: $autoSummary)
+                        Button("Import transcript…", systemImage: "doc.badge.plus") {
+                            meetingOptions = false
+                            Task { @MainActor in
+                                await Task.yield()
+                                importingTranscript = true
+                            }
+                        }.buttonStyle(NativeControlButtonStyle()).disabled(live || busy)
+                    }.toggleStyle(NativeToggleStyle()).padding(20).frame(width: 320)
+                }
             Button {
                 Task {
-                    if nativeMeetings.activeID == nil { await nativeMeetings.start(title: meetingTitle) }
-                    else { await nativeMeetings.stop() }
+                    if live { await nativeMeetings.stop() }
+                    else {
+                        query = ""
+                        await nativeMeetings.start(title: meetingTitle)
+                        if nativeMeetings.activeID != nil { meetingTitle = "" }
+                    }
                 }
             } label: {
-                HStack(spacing: 8) {
-                    if nativeMeetings.starting || nativeMeetings.stopping { ProgressView().controlSize(.small) }
-                    else { Image(systemName: nativeMeetings.activeID == nil ? "circle.fill" : "stop.fill").font(.system(size: 12)) }
-                    Text(nativeMeetings.starting ? "Starting recording" : nativeMeetings.stopping ? "Saving recording" : nativeMeetings.activeID == nil ? "Start recording" : "Stop and transcribe")
-                }
-                .font(NativeTypography.body(13, weight: .semibold))
-                .frame(maxWidth: .infinity).padding(.vertical, 11)
-                .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
-                .background(NativePalette.text(colorScheme), in: Capsule())
-            }.buttonStyle(NativePlainButtonStyle()).disabled(nativeMeetings.starting || nativeMeetings.stopping)
-            Toggle("Ask to record when a call app uses the mic", isOn: $promptForMeetings)
-            Toggle("Summarize on this Mac after transcription", isOn: $autoSummary)
-            Text("Speaker names use speaking indicators exposed by your call window through Accessibility. Missing or ambiguous indicators keep anonymous speaker labels.")
-                .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+                Label(live ? "Stop" : "Record", systemImage: live ? "stop.fill" : "record.circle")
+            }.buttonStyle(NativeControlButtonStyle(primary: true)).disabled(busy)
         }
     }
 
@@ -424,72 +440,80 @@ struct NativeLibraryView: View {
         historyActions.entries(native: model.nativeDictations, legacy: model.dictations)
     }
 
+    private var missingTranscripts: [NativeHistoryEntry] {
+        guard section == .dictations else { return [] }
+        return historyEntries.filter {
+            $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            historyActions.edits[$0.id]?.transcript == nil
+        }
+    }
+
     private var compactRows: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if let error = model.error { Text(error).foregroundStyle(.orange) }
                 if let error = nativeMeetings.error { Text(error).foregroundStyle(.orange) }
                 if section == .meetings {
-                    meetingComposer
-                    HStack {
-                        Text("Meeting history").font(NativeTypography.body(12, weight: .semibold)).foregroundStyle(.lilloSecondary)
-                        Spacer()
-                        Button { importingTranscript = true } label: { Image(systemName: "square.and.arrow.up") }
-                            .buttonStyle(NativePlainButtonStyle()).help("Import transcript").accessibilityLabel("Import transcript")
-                    }.padding(.top, 12)
-                    TextField("Search saved meetings", text: $query).textFieldStyle(.plain)
-                    NativeDivider()
-                    ForEach(nativeMeetings.records.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.transcript.localizedCaseInsensitiveContains(query) }) { meeting in
-                        HStack(alignment: .top, spacing: 12) {
-                            NativeMeetingRow(record: meeting, meetings: nativeMeetings).frame(maxWidth: .infinity, alignment: .leading)
-                            HStack(spacing: 2) {
-                                NativeMeetingDeleteControl(prompt: "Move this meeting to Trash?",
-                                    message: "The transcript and recording folder will move to the macOS Trash.",
-                                    disabled: nativeMeetings.activeID == meeting.id || nativeMeetings.processingID == meeting.id) {
-                                    let removed = await nativeMeetings.delete(meeting)
-                                    if removed, selectedMeetingID == meeting.id.uuidString { selectedMeetingID = nil }
-                                    return removed
-                                }
-                                NativeMeetingDisclosure(expanded: selectedMeetingID == meeting.id.uuidString) {
-                                    selectedMeetingID = selectedMeetingID == meeting.id.uuidString ? nil : meeting.id.uuidString
-                                }
-                            }.padding(.top, 3)
-                        }.modifier(NativeMeetingSurface())
-                        if selectedMeetingID == meeting.id.uuidString {
-                            NativeMeetingDetail(record: meeting, meetings: nativeMeetings) { selectedMeetingID = nil }.id(meeting.id)
-                        }
+                    meetingComposer.padding(.bottom, 10)
+                    let matches = nativeMeetings.records.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.transcript.localizedCaseInsensitiveContains(query) }
+                    if matches.isEmpty && model.meetings.isEmpty && !nativeMeetings.starting {
+                        Text(query.isEmpty ? "No meetings yet" : "No matching meetings")
+                            .foregroundStyle(.lilloSecondary).frame(maxWidth: .infinity).padding(.vertical, 44)
                     }
-                    ForEach(model.meetings) { meeting in
-                        HStack(alignment: .top, spacing: 12) {
-                            OriginalMeetingRow(record: meeting, model: model).frame(maxWidth: .infinity, alignment: .leading)
-                            HStack(spacing: 2) {
-                                NativeMeetingDeleteControl(prompt: "Remove this meeting from Lillo?",
-                                    message: "The original recording files stay unchanged; this removes the meeting from Lillo.") {
-                                    let removed = await model.delete(meeting)
-                                    if removed, selectedMeetingID == meeting.id { selectedMeetingID = nil }
-                                    return removed
+                    if !matches.isEmpty || !model.meetings.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(matches) { meeting in
+                                HStack(alignment: .center, spacing: 12) {
+                                    NativeMeetingRow(record: meeting, meetings: nativeMeetings).frame(maxWidth: .infinity, alignment: .leading)
+                                    HStack(spacing: 2) {
+                                        NativeMeetingDeleteControl(prompt: "Move this meeting to Trash?",
+                                            message: "The transcript and recording folder will move to the macOS Trash.",
+                                            disabled: nativeMeetings.activeID == meeting.id || nativeMeetings.processingID == meeting.id) {
+                                            let removed = await nativeMeetings.delete(meeting)
+                                            if removed, selectedMeetingID == meeting.id.uuidString { selectedMeetingID = nil }
+                                            return removed
+                                        }
+                                        NativeMeetingDisclosure(expanded: selectedMeetingID == meeting.id.uuidString) {
+                                            selectedMeetingID = selectedMeetingID == meeting.id.uuidString ? nil : meeting.id.uuidString
+                                        }
+                                    }.padding(.top, 3)
+                                }.modifier(NativeMeetingSurface())
+                                if selectedMeetingID == meeting.id.uuidString {
+                                    NativeMeetingDetail(record: meeting, meetings: nativeMeetings, inline: true) { selectedMeetingID = nil }.id(meeting.id)
+                                        .padding(.horizontal, 22).padding(.vertical, 20)
+                                    NativeDivider()
                                 }
-                                NativeMeetingDisclosure(expanded: selectedMeetingID == meeting.id) {
-                                    selectedMeetingID = selectedMeetingID == meeting.id ? nil : meeting.id
+                            }
+                            ForEach(model.meetings) { meeting in
+                                HStack(alignment: .center, spacing: 12) {
+                                    OriginalMeetingRow(record: meeting, model: model).frame(maxWidth: .infinity, alignment: .leading)
+                                    HStack(spacing: 2) {
+                                        NativeMeetingDeleteControl(prompt: "Remove this meeting from Lillo?",
+                                            message: "The original recording files stay unchanged; this removes the meeting from Lillo.") {
+                                            let removed = await model.delete(meeting)
+                                            if removed, selectedMeetingID == meeting.id { selectedMeetingID = nil }
+                                            return removed
+                                        }
+                                        NativeMeetingDisclosure(expanded: selectedMeetingID == meeting.id) {
+                                            selectedMeetingID = selectedMeetingID == meeting.id ? nil : meeting.id
+                                        }
+                                    }.padding(.top, 3)
+                                }.modifier(NativeMeetingSurface())
+                                if selectedMeetingID == meeting.id {
+                                    OriginalMeetingDetail(record: meeting, model: model) { selectedMeetingID = nil }.id(meeting.id)
+                                        .padding(.horizontal, 22).padding(.vertical, 20)
+                                    NativeDivider()
                                 }
-                            }.padding(.top, 3)
-                        }.modifier(NativeMeetingSurface())
-                        if selectedMeetingID == meeting.id {
-                            OriginalMeetingDetail(record: meeting, model: model) { selectedMeetingID = nil }.id(meeting.id)
-                        }
+                            }
+                        }.modifier(NativeTableSurface())
                     }
                 } else {
-                    HStack(alignment: .top, spacing: 14) {
-                        Text(NativeLibraryCopy.historyHelp).font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary)
-                        Spacer(minLength: 0)
+                    HStack {
+                        Toggle("Saved only", isOn: $historyActions.savedOnly).toggleStyle(NativeToggleStyle()).fixedSize()
+                        Spacer()
                         Button("Recordings folder", systemImage: "folder") {
                             NSWorkspace.shared.open(model.directory.appendingPathComponent("native-recordings"))
                         }.buttonStyle(NativeBorderlessButtonStyle()).fixedSize()
-                    }
-                    HStack {
-                        Toggle("Saved only", isOn: $historyActions.savedOnly).toggleStyle(.checkbox)
-                        Spacer()
-                        Button(historyActions.showRemoved ? "Back to history" : "Show removed") { historyActions.showRemoved.toggle() }
                     }.font(NativeTypography.caption)
                     if let error = historyRetry.error { Text(error).foregroundStyle(.orange).font(NativeTypography.caption) }
                     if let error = historyActions.error { Text(error).foregroundStyle(.orange).font(NativeTypography.caption) }
@@ -502,36 +526,36 @@ struct NativeLibraryView: View {
                     }
                     LazyVStack(alignment: .leading, spacing: 0) {
                     if historyEntries.isEmpty {
-                        Text(model.refreshing ? "Loading history…" : historyActions.showRemoved ? "No removed recordings." : historyActions.savedOnly ? "No saved recordings yet." : "No transcriptions yet. Start recording to build your history!")
-                            .font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary)
+                        Text(model.refreshing ? "Loading history…" : historyActions.savedOnly ? "No saved recordings yet." : "No transcriptions yet. Start recording to build your history!")
+                            .font(NativeTypography.detail).foregroundStyle(.lilloSecondary)
                             .frame(maxWidth: .infinity).padding(20)
                     }
                     ForEach(Array(historyEntries.prefix(visibleHistoryCount))) { entry in
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
                                 Text(entry.date.formatted(date: .abbreviated, time: .shortened))
-                                    .font(NativeTypography.body(13, weight: .medium))
+                                    .font(NativeTypography.detail)
                                 Spacer()
                                 NativeHistoryRowActions(entry: entry, actions: historyActions)
                             }
                             if historyRetry.activeID == entry.id {
-                                Text("Transcribing again…").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+                                Text("Transcribing…").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
                             }
                             let text = historyActions.edits[entry.id]?.transcript ?? entry.text
-                            Text(text.isEmpty ? "No transcript yet. Your recording may still be available." : text)
+                            Text(text.isEmpty ? "No transcript available." : text)
                                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                             if let audio = entry.audio { NativeHistoryAudio(id: entry.id, audio: audio) }
                             else if let id = entry.legacyID { NativeLegacyHistoryAudio(id: id, directory: model.directory) }
                         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 20)
                         if entry.id != historyEntries.prefix(visibleHistoryCount).last?.id { NativeDivider() }
                     }
-                    }.overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(NativePalette.line(colorScheme), lineWidth: 1).allowsHitTesting(false) }
+                    }.modifier(NativeTableSurface())
                     if historyEntries.count > visibleHistoryCount || model.hasMoreDictations {
                         Button(model.refreshing ? "Loading history…" : "Load older recordings") {
                             Task { await revealOlderHistory() }
                         }.buttonStyle(NativeBorderlessButtonStyle()).disabled(model.refreshing)
                             .frame(maxWidth: .infinity).padding(.vertical, 8)
-                            .task(id: "\(visibleHistoryCount):\(model.dictations.count):\(historyActions.savedOnly):\(historyActions.showRemoved)") {
+                            .task(id: "\(visibleHistoryCount):\(model.dictations.count):\(historyActions.savedOnly)") {
                                 guard !Task.isCancelled else { return }
                                 await revealOlderHistory()
                             }
@@ -591,7 +615,7 @@ struct NativeLibraryView: View {
                     Button("Record meeting", systemImage: "record.circle") { Task { await nativeMeetings.start() } }
                         .disabled(nativeMeetings.starting || nativeMeetings.stopping)
                 }
-                Button("Native dictation", systemImage: "mic") { showRecording = true }
+                Button("Native Dictation", systemImage: "mic") { showRecording = true }
                 Button("Refresh", systemImage: "arrow.clockwise") {
                     Task { await model.refresh(query: query, nativeMeetings: nativeMeetings) }
                 }
@@ -618,8 +642,12 @@ struct NativeLibraryView: View {
                     if let error = nativeMeetings.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
                     if section == .meetings, let meeting = selectedNativeMeeting {
                         NativeMeetingDetail(record: meeting, meetings: nativeMeetings) { selectedMeetingID = nil }.id(meeting.id)
+                                .padding(.horizontal, 18).padding(.vertical, 14)
+                            NativeDivider()
                     } else if section == .meetings, let meeting = selectedMeeting {
                         OriginalMeetingDetail(record: meeting, model: model) { selectedMeetingID = nil }.id(meeting.id)
+                                .padding(.horizontal, 18).padding(.vertical, 14)
+                            NativeDivider()
                     } else if section == .dictations, let dictation = selectedNativeDictation {
                         Text(dictation.created, style: .date).font(NativeTypography.heading(20))
                         Text(dictation.text).textSelection(.enabled).lineSpacing(6)
@@ -627,7 +655,7 @@ struct NativeLibraryView: View {
                         NativeTranscriptCopyButton(text: dictation.text)
                         Button("Show recording") { NSWorkspace.shared.activateFileViewerSelecting([dictation.audio]) }
                     } else if section == .dictations, let dictation = selectedDictation {
-                        Text(dictation.title.isEmpty ? "Dictation" : dictation.title).font(NativeTypography.heading(24))
+                        Text(dictation.title.isEmpty ? "Dictation" : dictation.title).font(NativeTypography.section)
                         Text(dictation.text).textSelection(.enabled).lineSpacing(6)
                         NativeLegacyHistoryAudio(id: dictation.id, directory: model.directory)
                         NativeTranscriptCopyButton(text: dictation.text)

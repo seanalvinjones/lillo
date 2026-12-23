@@ -171,14 +171,14 @@ public struct ProviderPolisher: Sendable {
         let items = object?[configuration.provider == .local ? "models" : "data"] as? [[String: Any]] ?? []
         return Array(Set(items.compactMap { $0[configuration.provider == .local ? "name" : "id"] as? String })).sorted()
     }
-    public func polish(_ input: String, style: WritingStyle, instructions: String?) async throws -> PolishResult {
-        try await LocalPolisher(generate: { input in try await generate(input, style: style, instructions: instructions) }).polish(input)
+    public func polish(_ input: String, instructions: String?) async throws -> PolishResult {
+        try await LocalPolisher(generate: { input in try await generate(input, instructions: instructions) }).polish(input)
     }
-    public func generate(_ input: String, style: WritingStyle, instructions: String?) async throws -> String {
+    public func generate(_ input: String, instructions: String?) async throws -> String {
         let template = instructions ?? PolishingPrompt.standard.prompt
         let substituted = template.contains("${output}")
-        let user = substituted ? template.replacingOccurrences(of: "${output}", with: input) : input
-        let system = (substituted ? PolishingPrompt.standard.prompt : template) + style.instruction
+        let user = PolishingPrompt.userInstructions(substituted ? template.replacingOccurrences(of: "${output}", with: input) : input, input: input)
+        let system = PolishingPrompt.systemInstructions(substituted ? PolishingPrompt.standard.prompt : template, input: input)
         if configuration.provider == .apple {
             #if canImport(FoundationModels)
             return try await ApplePolishingGeneration.shared.generate(system: system, user: user)

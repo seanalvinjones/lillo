@@ -1,5 +1,16 @@
 import SwiftUI
 
+struct NativeTableSurface: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        content.frame(maxWidth: .infinity, alignment: .leading)
+            .background(NativePalette.surface(scheme))
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(NativePalette.line(scheme), lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
 /// Shared layout contract from the original SettingsGroup and SettingContainer.
 struct NativeSettingsGroup<Content: View>: View {
     let title: String
@@ -10,11 +21,10 @@ struct NativeSettingsGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(NativeTypography.heading(20)).foregroundStyle(NativePalette.heading(scheme)).frame(height: 26)
-                if let description { Text(description).font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary).lineSpacing(3) }
+                if let description { Text(description).font(NativeTypography.detail).foregroundStyle(.lilloSecondary).lineSpacing(3) }
             }
             VStack(alignment: .leading, spacing: 0, content: content)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(NativePalette.line(scheme), lineWidth: 1).allowsHitTesting(false) }
+                .modifier(NativeTableSurface())
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -28,13 +38,13 @@ struct NativeSettingRow<Control: View>: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(title).font(NativeTypography.body(14, weight: .medium))
+                    Text(title).font(NativeTypography.body())
                     if descriptionAsHelp, let description { NativeSettingHelp(title: title, text: description) }
                 }
-                if !descriptionAsHelp, let description { Text(description).font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true) }
+                if !descriptionAsHelp, let description { Text(description).font(NativeTypography.detail).foregroundStyle(.lilloSecondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             control()
-        }.padding(16).frame(minHeight: 72)
+        }.padding(.horizontal, 18).padding(.vertical, 13).frame(minHeight: 56)
     }
 }
 
@@ -49,7 +59,7 @@ private struct NativeSettingHelp: View {
         }.buttonStyle(NativePlainButtonStyle()).help(text)
             .accessibilityLabel("More information about " + title)
             .popover(isPresented: $expanded) {
-                Text(text).font(NativeTypography.body(13)).padding(12).frame(width: 260)
+                Text(text).font(NativeTypography.detail).padding(12).frame(width: 260)
             }
     }
 }
@@ -60,6 +70,7 @@ struct NativeChoice<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [(Value, String)]
     var fixedWidth: CGFloat? = nil
+    var expand = false
     @State private var expanded = false
     @State private var query = ""
     @Environment(\.colorScheme) private var scheme
@@ -81,11 +92,11 @@ struct NativeChoice<Value: Hashable>: View {
             expanded.toggle()
         } label: {
             HStack(spacing: 8) {
-                Text(label).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                Text(label).lineLimit(1).truncationMode(.middle).help(label)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
-            }.font(NativeTypography.body(13)).padding(.horizontal, 13).frame(height: 38)
-                .frame(width: controlWidth)
+            }.font(NativeTypography.detail).padding(.horizontal, 11).frame(height: 34)
+                .frame(width: expand ? nil : controlWidth).frame(maxWidth: expand ? .infinity : nil)
                 .overlay { RoundedRectangle(cornerRadius: 19, style: .circular).strokeBorder(NativePalette.line(scheme), lineWidth: 1) }
                 .contentShape(Capsule())
         }.buttonStyle(NativePlainButtonStyle()).focusable().focusEffectDisabled().focused($triggerFocused)
@@ -120,7 +131,7 @@ struct NativeChoice<Value: Hashable>: View {
                         }.scrollIndicators(.hidden).frame(maxHeight: min(300, CGFloat(max(1, visibleOptions.count)) * 42 + 10))
                             .onChange(of: highlighted) { _, value in if let value { proxy.scrollTo(value, anchor: nil) } }
                     }
-                }.font(NativeTypography.body(13)).frame(width: 250)
+                }.font(NativeTypography.detail).frame(width: 250)
                     .background(NativePalette.background(scheme)).foregroundStyle(NativePalette.text(scheme))
                     .focusable().focusEffectDisabled().focused($listFocused)
                     .onExitCommand { expanded = false; triggerFocused = true }

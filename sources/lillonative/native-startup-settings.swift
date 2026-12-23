@@ -29,7 +29,7 @@ final class NativeStartupSettings: ObservableObject {
         legacy: try? Data(contentsOf: LibraryStore.productionDirectory.appendingPathComponent("settings_store.json")),
         production: !NativeShortcutStartup.isPreview,
         applyOverlayPosition: { lilloNativeOverlaySetPositionPreference($0) },
-        resetCustomPosition: { NativeOverlayPlacement.shared.reset() })
+        resetCustomPosition: { NativeOverlayPlacement.shared.resetDefault() })
     private let defaults: UserDefaults
     private let login: NativeLoginRuntime
     private let resetCustomPosition: () -> Void

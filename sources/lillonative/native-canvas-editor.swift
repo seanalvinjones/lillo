@@ -19,8 +19,10 @@ struct NativeCanvasEditor: NSViewRepresentable {
         editor.isRichText = false; editor.allowsUndo = true
         editor.isEditable = true; editor.isSelectable = true
         editor.drawsBackground = false
-        editor.font = NativeTypography.editor(fontSize)
-        editor.textColor = .labelColor
+        editor.font = NativeTypography.paragraph(fontSize)
+        editor.textColor = NSColor(name: nil) { appearance in
+            NSColor(NativePalette.text(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light))
+        }
         editor.textContainerInset = NSSize(width: 0, height: 6)
         editor.textContainer?.lineFragmentPadding = 0
         editor.isVerticallyResizable = true; editor.isHorizontallyResizable = false
@@ -30,6 +32,7 @@ struct NativeCanvasEditor: NSViewRepresentable {
         editor.textContainer?.widthTracksTextView = true
         editor.delegate = context.coordinator
         editor.string = text
+        if isDictationPractice { editor.alignment = .center }
         scroll.documentView = editor
         return scroll
     }

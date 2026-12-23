@@ -96,6 +96,7 @@ struct NativeOnboardingView: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var model: NativeSetupModel
     @ObservedObject var models: NativeModelSettings = .shared
+    var applicationURL = Bundle.main.bundleURL
     @ObservedObject private var recording = NativeRecordingModel.shared
     @ObservedObject private var appearance = NativeAppearance.shared
     @State private var selectedModel: NativeEngines.Model = .redux
@@ -106,39 +107,40 @@ struct NativeOnboardingView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             HStack {
-                NativeBrand().frame(width: 115, height: 32)
+                NativeBrand().frame(width: 94, height: 27)
                 Spacer()
-                Button("Set up later") { model.deferSetup() }.buttonStyle(NativeBorderlessButtonStyle()).disabled(models.preparing != nil)
-            }.padding(.bottom, 30)
+                Button("Set up later") { model.deferSetup() }
+                    .buttonStyle(NativeControlButtonStyle())
+                    .overlay { Capsule().strokeBorder(scheme == .dark ? Color.white : NativePalette.text(scheme), lineWidth: 1).allowsHitTesting(false) }.disabled(models.preparing != nil)
+            }.padding(.horizontal, 30).padding(.top, 40).padding(.bottom, 8)
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(spacing: 0) {
                     Text(stepLabel).font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
-                    Text(title).font(NativeTypography.heading(36)).padding(.top, 10)
-                    Text(subtitle).font(NativeTypography.body(14)).foregroundStyle(.lilloSecondary).lineSpacing(4)
-                        .frame(maxWidth: 400, alignment: .leading).padding(.top, 12)
+                    Text(title).font(NativeTypography.heading(29)).padding(.top, 8)
+                    Text(subtitle).font(NativeTypography.body()).foregroundStyle(.lilloSecondary)
+                        .lineSpacing(3).lineLimit(2, reservesSpace: true).frame(maxWidth: 400).padding(.top, 9)
                     Group {
                         if model.step == .permissions { permissionContent }
                         else if model.step == .model { modelContent }
                         else if model.step == .shortcut { shortcutContent }
-                    }.padding(.top, 24)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
-                    .background(NativeScrollChrome())
-            }.scrollIndicators(.hidden)
-            if model.step == .permissions {
-                Spacer(minLength: 16)
-                NativeDivider()
-                HStack {
-                    Button("Continue") { model.advance() }
-                        .buttonStyle(NativeControlButtonStyle(primary: true)).controlSize(.large)
-                        .disabled(!model.canAdvance || requesting)
-                    Spacer()
-                }.frame(height: 64)
-                Text("Your voice stays on your Mac.").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+                    }.padding(.top, 20)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 530)
+                .padding(.horizontal, 24).padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .background(NativeScrollChrome())
             }
+            .scrollIndicators(.hidden)
+            .id(model.step)
+            footer
+                .frame(height: 42)
+                .padding(.horizontal, 30).padding(.top, 8).padding(.bottom, 22)
         }
-        .font(NativeTypography.body()).padding(36).frame(maxWidth: 650).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .font(NativeTypography.body())
         .foregroundStyle(NativePalette.text(scheme))
         .background(NativePalette.background(scheme))
         .tint(NativePalette.accent(scheme))
@@ -152,6 +154,46 @@ struct NativeOnboardingView: View {
         .onChange(of: model.step) { _, _ in recording.finishShortcutEdit(nil) }
     }
 
+    private var footer: some View {
+        HStack {
+            if model.step == .permissions {
+                Button(checking ? "Checking…" : "Check again", systemImage: "arrow.clockwise") {
+                    checking = true
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(200))
+                        model.refreshPermissions(); checking = false
+                    }
+                }.buttonStyle(NativeBorderlessButtonStyle()).disabled(checking)
+            } else {
+                Button("Back") { model.back() }
+                    .buttonStyle(NativeControlButtonStyle())
+                    .overlay { Capsule().strokeBorder(scheme == .dark ? Color.white : NativePalette.text(scheme), lineWidth: 1).allowsHitTesting(false) }
+                    .disabled(models.preparing != nil || recording.editingShortcut != nil)
+            }
+            Spacer()
+            switch model.step {
+            case .permissions:
+                Button("Continue") { model.advance() }
+                    .disabled(!model.canAdvance || requesting)
+            case .model:
+                if models.preparing != nil {
+                    Button("Cancel") { models.cancelPreparation() }
+                } else {
+                    Button(models.downloaded.contains(selectedModel) ? "Continue" : "Download & Continue") {
+                        Task { await model.prepareModel(selectedModel, using: models) }
+                    }
+                }
+            case .shortcut:
+                Button("Finish") { model.advance() }
+                    .disabled(recording.editingShortcut != nil || recording.phase != .idle || recording.isStarting)
+            case .complete:
+                EmptyView()
+            }
+        }
+        .buttonStyle(NativeControlButtonStyle(primary: true))
+        .controlSize(.large)
+    }
+
     private var stepLabel: String {
         switch model.step {
         case .permissions: "1 of 3 · Permissions"
@@ -161,58 +203,60 @@ struct NativeOnboardingView: View {
     }
     private var title: String {
         switch model.step {
-        case .permissions: "Let’s get you talking"
-        case .model: "Your voice, on your Mac"
-        case .shortcut, .complete: "Speak. It’s written."
+        case .permissions: "Let’s Get You Talking"
+        case .model: "Your Voice, on Your Mac"
+        case .shortcut, .complete: "Speak. It’s Written."
         }
     }
     private var subtitle: String {
         switch model.step {
-        case .permissions: "Allow Lillo to hear you and place your finished words where you're working."
+        case .permissions: "Give Lillo access to your microphone, keyboard shortcut and the app you’re writing in."
         case .model: "Download your speech engine once. After that, dictation works locally, even offline."
         case .shortcut, .complete: "Click into any text field, then use your dictation shortcut."
         }
     }
     private var permissionContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            permissionRow("Microphone", detail: "Hear your voice while you're recording.", granted: model.permissions.microphone) {
-                requesting = true
-                Task {
-                    if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                        _ = await AVCaptureDevice.requestAccess(for: .audio)
-                    } else { openPrivacy("Privacy_Microphone") }
-                    model.refreshPermissions(); requesting = false
+        VStack(spacing: 11) {
+            VStack(spacing: 0) {
+                permissionRow("Microphone", detail: "Record your voice.", granted: model.permissions.microphone) {
+                    requesting = true
+                    Task {
+                        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                            _ = await AVCaptureDevice.requestAccess(for: .audio)
+                        } else { openPrivacy("Privacy_Microphone") }
+                        model.refreshPermissions(); requesting = false
+                    }
                 }
-            }
-            NativeDivider()
-            permissionRow("Accessibility", detail: "Paste the finished dictation into your chosen field.", granted: model.permissions.accessibility) {
-                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-                openPrivacy("Privacy_Accessibility")
-            }
-            NativeDivider()
-            permissionRow("Input Monitoring", detail: "Respond to your dictation shortcut in other apps.", granted: model.permissions.input) {
-                _ = CGRequestListenEventAccess()
-                openPrivacy("Privacy_ListenEvent")
-            }
-            Button(checking ? "Checking…" : "Check again", systemImage: "arrow.clockwise") {
-                checking = true
-                Task {
-                    try? await Task.sleep(for: .milliseconds(200))
-                    model.refreshPermissions(); checking = false
+                NativeDivider()
+                permissionRow("Accessibility", detail: "Paste text where you’re typing.", granted: model.permissions.accessibility) {
+                    _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+                    openPrivacy("Privacy_Accessibility")
                 }
-            }.buttonStyle(NativeBorderlessButtonStyle()).disabled(checking)
-            Text(NativeShortcutStartup.isPreview
-                 ? "Meeting system-audio permission is optional here and can be enabled in Settings. This preview has its own macOS permission identity."
-                 : "Meeting system-audio permission is optional here and can be enabled in Settings.")
-                .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+                NativeDivider()
+                permissionRow("Input Monitoring", detail: "Listen for your dictation shortcut.", granted: model.permissions.input) {
+                    _ = CGRequestListenEventAccess()
+                    openPrivacy("Privacy_ListenEvent")
+                }
+            }.modifier(NativeTableSurface())
+            if !model.permissions.accessibility || !model.permissions.input {
+                HStack(spacing: 9) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: applicationURL.path))
+                        .resizable().frame(width: 34, height: 34)
+                        .accessibilityLabel("Drag Lillo to System Settings")
+                        .onDrag { NSItemProvider(object: applicationURL as NSURL) }
+                    Text("If Lillo isn’t listed, drag this icon into Accessibility or Input Monitoring.")
+                        .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: 380)
+            }
         }
     }
     private var modelContent: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(alignment: .top, spacing: 14) {
+        VStack(spacing: 16) {
+            HStack(spacing: 14) {
                 Image(systemName: "arrow.down.to.line").font(.system(size: 20)).foregroundStyle(.lilloSecondary)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Your local speech engine").font(NativeTypography.body(14, weight: .medium))
+                    Text("Your local speech engine").font(NativeTypography.body())
                     Text(selectedModel.label).font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
                     if models.preparing != nil {
                         HStack(spacing: 8) {
@@ -223,14 +267,8 @@ struct NativeOnboardingView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if selectedModel == .redux { Text("Recommended").font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
             }.padding(.horizontal, 16).padding(.vertical, 18)
-                .frame(maxWidth: 400, alignment: .leading)
-                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(NativePalette.line(scheme), lineWidth: 1) }
-            if models.preparing != nil {
-                Button("Cancel") { models.cancelPreparation() }.buttonStyle(NativeBorderlessButtonStyle())
-            } else {
-                Button(models.downloaded.contains(selectedModel) ? "Continue" : "Download & Continue") {
-                    Task { await model.prepareModel(selectedModel, using: models) }
-                }.buttonStyle(NativeControlButtonStyle(primary: true)).controlSize(.large)
+                .multilineTextAlignment(.leading).modifier(NativeTableSurface()).frame(maxWidth: 420)
+            if models.preparing == nil {
                 Button("Other Models") { showOtherModels.toggle() }.buttonStyle(NativeBorderlessButtonStyle())
                     .accessibilityValue(showOtherModels ? "Expanded" : "Collapsed")
                 if showOtherModels {
@@ -246,10 +284,8 @@ struct NativeOnboardingView: View {
                     }
                 }
             }
-            if let error = models.error { Text(error).font(NativeTypography.body(13)).foregroundStyle(.orange).textSelection(.enabled) }
-            Text("Your voice stays on your Mac.").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
-            Button("Back") { model.back() }.buttonStyle(NativeBorderlessButtonStyle()).disabled(models.preparing != nil)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+            if let error = models.error { Text(error).font(NativeTypography.detail).foregroundStyle(.orange).textSelection(.enabled) }
+        }.frame(maxWidth: .infinity)
     }
     private var preparationText: String {
         if let progress = models.progress, progress.phase == "downloading", let completed = progress.completed, let total = progress.total {
@@ -258,8 +294,7 @@ struct NativeOnboardingView: View {
         return "Preparing your Mac…"
     }
     private var shortcutContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(recording.holdToTalk ? "Hold to speak. Release to paste." : "Press once to speak. Press again to paste.").font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary)
+        VStack(spacing: 11) {
             HStack(spacing: 12) {
                 Button { recording.beginShortcutEdit(.dictation) } label: {
                     Text(recording.editingShortcut == .dictation ? "Press keys…" : recording.shortcutLabel.split(separator: "+").map { $0 == "fn" ? "Fn" : $0.capitalized }.joined(separator: " + "))
@@ -279,30 +314,26 @@ struct NativeOnboardingView: View {
             Text(recording.holdToTalk ? "Click below, hold your shortcut and say a few words. Release to paste them here." : "Click below, press your shortcut and speak. Press it again to paste here.")
                 .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
             NativeCanvasEditor(text: $practiceText, fontSize: 16, isDictationPractice: true)
-                .padding(.horizontal, 20).padding(.vertical, 12).frame(height: 120)
-                .overlay(alignment: .topLeading) {
+                .padding(.horizontal, 20).padding(.vertical, 12).frame(height: 76)
+                .overlay {
                     if practiceText.isEmpty {
                         Text("Say what’s on your mind.").font(NativeTypography.body(16)).foregroundStyle(.lilloSecondary)
-                            .padding(.horizontal, 20).padding(.top, 18).allowsHitTesting(false)
+                            .padding(.horizontal, 20).allowsHitTesting(false)
                     }
                 }
                 .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(NativePalette.line(scheme), lineWidth: 1) }
                 .frame(maxWidth: 400)
                 .accessibilityLabel("Try your first dictation")
-            Text(NativeShortcutStartup.isPreview
-                 ? "Quit the installed Lillo app before enabling preview shortcuts."
-                 : "Your shortcut stays available when the window is closed.")
-                .font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
-            if let error = recording.error { Text(error).font(NativeTypography.body(13)).foregroundStyle(.orange).textSelection(.enabled) }
+            if let error = recording.error { Text(error).font(NativeTypography.detail).foregroundStyle(.orange).textSelection(.enabled) }
         }
     }
     private func permissionRow(_ title: String, detail: String, granted: Bool, action: @escaping () -> Void) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: granted ? "checkmark.circle" : "circle").foregroundStyle(.lilloSecondary).padding(.top, 3)
-            VStack(alignment: .leading, spacing: 5) { Text(title).font(NativeTypography.body(14, weight: .medium)); Text(detail).font(NativeTypography.body(13)).foregroundStyle(.lilloSecondary) }
-            Spacer(minLength: 10)
-            Button(granted ? "Allowed" : "Allow", action: action).buttonStyle(NativeBorderlessButtonStyle()).disabled(granted || requesting)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 8) {
+            Image(systemName: granted ? "checkmark.circle" : "circle").foregroundStyle(.lilloSecondary).frame(width: 22)
+            VStack(alignment: .leading, spacing: 4) { Text(title).font(NativeTypography.body()); Text(detail).font(NativeTypography.detail).foregroundStyle(.lilloSecondary) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(granted ? "Allowed" : "Allow", action: action).buttonStyle(NativeBorderlessButtonStyle()).disabled(granted || requesting).frame(width: 72)
+        }.multilineTextAlignment(.leading).padding(.horizontal, 16).padding(.vertical, 12)
     }
     private func openPrivacy(_ pane: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
