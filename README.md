@@ -8,6 +8,16 @@ I built Lillo for the Mac so I could dictate into the app I’m working in and c
 
 [Getting started](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/) · [Dictation](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=dictation) · [Meetings](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=meetings)
 
+## Download the beta
+
+[Download Lillo from Releases](https://github.com/seanalvinjones/lillo/releases). You need an Apple silicon Mac (M1 or later) running macOS 26 or later.
+
+1. Open the disk image and drag Lillo into Applications.
+2. Open Lillo. macOS will block it the first time because this beta isn’t notarized by Apple yet.
+3. Go to **System Settings → Privacy & Security**, scroll down to Security and click **Open Anyway**.
+
+Setup then asks for Microphone, Accessibility and Input Monitoring.
+
 ## Dictation
 
 Hold **Fn** while you speak and release it to paste. For a longer thought, double-tap **Fn** and press it again when you’re done. You can change the shortcut in General.
@@ -40,11 +50,11 @@ The [read-only MCP server](mcp/lillo.py) lets an assistant search completed meet
 /usr/bin/python3 -I /absolute/path/to/lillo/mcp/lillo.py
 ```
 
-The server runs locally. The client may send text to its provider. The installed app’s one-click connection helper is separate from this preview.
+The server runs locally. The client may send text to its provider. The beta download can connect your assistant from its MCP page. That helper is separate from this preview.
 
 ## Build the source preview on macOS
 
-Choose **Explore Preview** in setup to browse the app without a speech engine. This preview builds the native interface and core logic. Live dictation requires separate speech workers and model files. The signed app bundle isn’t included.
+Choose **Explore Preview** in setup to browse the app without a speech engine. This preview builds the native interface and core logic. Live dictation requires separate speech workers and model files. The source here is an earlier preview and trails the beta download.
 
 The supported target is an Apple silicon Mac (M1 or later) running macOS 26 or later. Other Mac configurations haven’t been verified. To build, install Swift 6.2 or later, Homebrew and Apple’s Command Line Tools or Xcode. I built it on Apple silicon with Swift 6.4 and the macOS 26.5 SDK.
 
