@@ -6,17 +6,32 @@ I built Lillo for the Mac so I could dictate into the app I’m working in and c
 
 [Watch the demo on Lillo’s site](https://darkgoldenrod-dunlin-324840.hostingersite.com/). It uses scripted speech.
 
-[Getting started](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/) · [Dictation](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=dictation) · [Meetings](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=meetings)
+[Getting started](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/) · [Pricing](https://darkgoldenrod-dunlin-324840.hostingersite.com/pricing/) · [Changelog](https://darkgoldenrod-dunlin-324840.hostingersite.com/changelog/) · [Support](https://darkgoldenrod-dunlin-324840.hostingersite.com/support/) · [Sponsor](https://github.com/sponsors/seanalvinjones)
 
 ## Download the beta
 
-[Download Lillo from Releases](https://github.com/seanalvinjones/lillo/releases). You need an Apple silicon Mac (M1 or later) running macOS 26 or later.
+[Download Lillo 1.1.36](https://github.com/seanalvinjones/lillo/releases/tag/v1.1.36). You need an Apple silicon Mac (M1 or later) running macOS 26 or later. The download is about 714 MB because the speech model is included.
 
 1. Open the disk image and drag Lillo into Applications.
 2. Open Lillo. macOS will block it the first time because this beta isn’t notarized by Apple yet.
 3. Go to **System Settings → Privacy & Security**, scroll down to Security and click **Open Anyway**.
 
-Setup then asks for Microphone, Accessibility and Input Monitoring.
+Setup then asks for Microphone, Accessibility and Input Monitoring. [Getting started](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/) covers each step.
+
+## Free and Lillo Pro
+
+There’s nothing to pay while Lillo is in beta. Everything is free to use while you test, Lillo Pro included.
+
+| | Free | Lillo Pro |
+| --- | --- | --- |
+| Price | $0 | $25 once until the beta is over, regularly $49 |
+| Dictation, meeting notes and polishing | Yes | Yes |
+| Searchable history and custom words | Yes | Yes |
+| MCP connections for your assistants | | Yes |
+| Command line | | Yes |
+| Updates | Unlimited | Unlimited |
+
+Lillo Pro is a one-time price in US dollars, before tax. [Compare it with a subscription](https://darkgoldenrod-dunlin-324840.hostingersite.com/pricing/).
 
 ## Dictation
 
@@ -28,7 +43,7 @@ I often change my mind halfway through a sentence. With polishing on, Lillo asks
 
 The result I got with a local model was “Send the deck to Maya before lunch.” Results vary by model and prompt. If polishing times out, Lillo keeps the unpolished text.
 
-![Practice dictation during setup](docs/practice.png)
+Speech recognition runs on your Mac. Polishing can use a local model or your own API key. With a cloud provider, the text goes to that provider and the recording doesn’t. [More about dictation](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=dictation).
 
 ## How a recording reaches the cursor
 
@@ -38,19 +53,36 @@ If streaming fails, Lillo can still transcribe the saved audio.
 
 ## Meeting notes
 
-When a supported call app or browser uses the microphone, Lillo can [ask me to record](sources/lillonative/call-prompt.swift). I decide whether to start. When I stop, Lillo finishes the transcript and queues a [local summary](sources/lillonative/native-meeting-model.swift) using Ollama. My own notes stay separate.
+When a supported call app or browser uses the microphone, Lillo can [ask me to record](sources/lillonative/call-prompt.swift). I decide whether to start. When I stop, Lillo finishes the transcript and queues a [local summary](sources/lillonative/native-meeting-model.swift) using Ollama. My own notes stay separate. [More about meetings](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=meetings).
 
-![A sample meeting with a summary and next steps](docs/meetings.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/meetings-dark.png">
+  <img src="docs/meetings-light.png" alt="A sample meeting in Lillo with a summary and next steps" width="744">
+</picture>
 
 ## Connect an assistant
 
-The [read-only MCP server](mcp/lillo.py) lets an assistant search completed meetings and dictations, then read a transcript or summary. This copy reads only the portfolio library. To try it, configure your client to run the following command with an absolute path.
+In the beta, open **MCP** and click **Connect** next to Antigravity, Claude or Codex. For any other agent on your Mac, copy the message on that page and paste it into the agent. It adds Lillo to its own settings and then shows up in the list.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/mcp-dark.png">
+  <img src="docs/mcp-light.png" alt="The MCP page in Lillo with connected assistants and a message to copy for any other agent" width="744">
+</picture>
+
+The connection is read-only. An assistant can search completed meetings and dictations, then read a transcript or summary. Recordings and personal notes stay private. The assistant may send what it reads to its own provider. [Set up MCP](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=mcp).
+
+There’s also an optional [command line](https://darkgoldenrod-dunlin-324840.hostingersite.com/docs/?page=cli) for finding a meeting or reading its transcript in Terminal.
+
+```sh
+lillo meeting list --limit 10
+lillo meeting transcript MEETING_ID
+```
+
+This repository has an earlier [MCP server](mcp/lillo.py) that reads only the preview’s own library. To try it, configure your client to run this command with an absolute path.
 
 ```sh
 /usr/bin/python3 -I /absolute/path/to/lillo/mcp/lillo.py
 ```
-
-The server runs locally. The client may send text to its provider. The beta download can connect your assistant from its MCP page. That helper is separate from this preview.
 
 ## Build the source preview on macOS
 
@@ -71,6 +103,12 @@ The built executable is in `.build/debug/LilloNative`. The build script prefers 
 The [library reader](sources/lillocore/library-store.swift) opens older SQLite databases read-only. I use a recent SQLite build because the system version failed to open a closed database in write-ahead logging mode when the sidecar files were missing. [Native meetings](sources/lillocore/native-meetings.swift) have their own storage.
 
 The preview uses `~/Library/Application Support/ca.theliminals.lillo.portfolio`. Recordings and transcripts can contain sensitive information. Optional [text cleanup](sources/lillocore/polishing-provider.swift) can send text to a configured provider. Check the endpoint before using private material.
+
+## Help and support
+
+- [Report a problem](https://github.com/seanalvinjones/lillo/issues) here, or [send me a message](https://darkgoldenrod-dunlin-324840.hostingersite.com/support/).
+- See [what changed in each version](https://darkgoldenrod-dunlin-324840.hostingersite.com/changelog/).
+- If Lillo saves you some typing, you can [sponsor my work](https://github.com/sponsors/seanalvinjones).
 
 ## Credits
 
