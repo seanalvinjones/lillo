@@ -117,4 +117,10 @@ The preview uses `~/Library/Application Support/ca.theliminals.lillo.portfolio`.
 - The sidebar uses [Lucide](notices/lucide.txt), including artwork derived from Feather. The [MCP symbol](https://github.com/modelcontextprotocol/docs) is credited to [Anthropic and contributors](notices/mcp.txt).
 - [SQLite](https://www.sqlite.org/copyright.html) is linked locally.
 
-The third-party notices apply to their respective work. No license is included for the original Lillo code, branding or station artwork.
+## License
+
+Lillo’s original code is open source under the [GNU General Public License v3.0](LICENSE). You can use it, change it and share it. If you share your own version, its source has to be available under the same license.
+
+The [Lillo name, logo and artwork](notices/branding.md) aren’t included. Third-party work keeps its own license, listed under Credits.
+
+Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems through [SECURITY.md](SECURITY.md).
