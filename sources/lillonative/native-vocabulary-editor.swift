@@ -61,8 +61,8 @@ struct NativeVocabularyEditor: View {
                 }.frame(maxWidth: .infinity)
                 Button("Add") { add() }.disabled(capture.isBusy || spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || written.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if let captureError = capture.error { Text(captureError).font(NativeTypography.caption).foregroundStyle(.orange) }
-            if let error { Text(error).font(NativeTypography.caption).foregroundStyle(.orange) }
+            if let captureError = capture.error { NativeNotice(captureError) }
+            if let error { NativeNotice(error) }
             ForEach(Array(model.preferences.customWords.enumerated()), id: \.offset) { _, value in
                 let rule = NativeVocabularyRule(value)
                 HStack(spacing: 10) {

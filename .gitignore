@@ -5,8 +5,11 @@
 *.sqlite*
 *.db*
 *.wav
+!sources/lillonative/resources/*.wav
 *.m4a
-*.gguf
+*.gguf*
 *.app/
 *.xcuserstate
 xcuserdata/
+target/
+__pycache__/

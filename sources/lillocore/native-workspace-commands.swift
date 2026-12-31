@@ -43,7 +43,9 @@ public actor NativeWorkspaceCommands {
             case "search":
                 let query = try string(payload.merging(["query": ""]) { current, _ in current }, "query", maximum: 500, allowEmpty: true)
                 let titles = try await edits.titles()
-                let originals = try await library.searchMeetings(query: query, titles: titles)
+                let removed = try await edits.removedIDs()
+                let originals = try await library.searchMeetings(query: query, titles: titles, limit: 31 + removed.count)
+                    .filter { !removed.contains($0.id) }
                 var rows: [[String: String]] = originals.map {
                     ["id": $0.id, "title": $0.title, "created_at": $0.createdAt, "excerpt": $0.excerpt, "origin": "legacy"]
                 }
@@ -70,7 +72,13 @@ public actor NativeWorkspaceCommands {
                     guard let uuid = UUID(uuidString: String(id.dropFirst(7))),
                           try await meetings.records().contains(where: { $0.id == uuid }) else { throw Failure("Native meeting not found") }
                     try Task.checkCancellation()
+                    guard try await meetings.records().first(where: { $0.id == uuid }).map({ ![.recording, .transcribing].contains($0.status) }) == true else {
+                        throw Failure("Stop this meeting before removing it")
+                    }
                     try await meetings.remove(id: uuid, recycleRoot: recycleRoot)
+                    try? await edits.remove(meetingID: "native:" + uuid.uuidString, recycleRoot: recycleRoot)
+                    try? await MeetingAnswers(root: meetings.root.deletingLastPathComponent().appendingPathComponent("native-meeting-answers"))
+                        .remove(meetingID: "native:" + uuid.uuidString, recycleRoot: recycleRoot)
                     result = ["meeting_id": "native:" + uuid.uuidString, "removed": true, "recoverable": true,
                               "original_unchanged": true] as [String: Any]
                 } else {

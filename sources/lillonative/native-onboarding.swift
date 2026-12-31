@@ -92,6 +92,26 @@ final class NativeSetupModel: ObservableObject {
     }
 }
 
+/// The dotted waves from Lillo's emails, at their natural 12:7 shape along the
+/// bottom of setup, low enough to stay clear of the text.
+struct NativeOnboardingWaves: View {
+    private static let art = NativeVisualAssets.image("lillo-waves.webp")
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        GeometryReader { space in
+            if let art = Self.art {
+                let width = max(space.size.width, 680)
+                Image(nsImage: art).renderingMode(.template).resizable().interpolation(.high)
+                    .foregroundStyle(NativePalette.text(scheme))
+                    .frame(width: width, height: width * 7 / 12)
+                    .mask { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)], startPoint: .top, endPoint: .bottom) }
+                    .opacity(scheme == .dark ? 0.34 : 0.28)
+                    .position(x: space.size.width / 2, y: space.size.height - width * 7 / 24 + width * 0.35)
+            }
+        }.clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 struct NativeOnboardingView: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var model: NativeSetupModel
@@ -111,7 +131,7 @@ struct NativeOnboardingView: View {
             VStack(spacing: 20) {
                 NativeBrand().frame(width: 94, height: 27)
                 Text("Explore Lillo").font(NativeTypography.heading(29))
-                Text("This source preview includes the interface and a separate local library. Live dictation and audio transcription require speech workers and models that aren’t bundled here.")
+                Text("This source preview includes the interface and a separate local library. Live dictation and audio transcription require speech workers and models that aren’t part of a plain build. Run build-app.sh to include them.")
                     .multilineTextAlignment(.center).frame(maxWidth: 390)
                 Button("Explore Preview") { model.deferSetup() }
                     .buttonStyle(NativeControlButtonStyle(primary: true))
@@ -128,7 +148,7 @@ struct NativeOnboardingView: View {
                 Spacer()
                 Button("Set up later") { model.deferSetup() }
                     .buttonStyle(NativeControlButtonStyle())
-                    .overlay { Capsule().strokeBorder(scheme == .dark ? Color.white : NativePalette.text(scheme), lineWidth: 1).allowsHitTesting(false) }.disabled(models.preparing != nil)
+                    .overlay { RoundedRectangle(cornerRadius: 100, style: .circular).strokeBorder(scheme == .dark ? Color.white : NativePalette.text(scheme), lineWidth: 1).allowsHitTesting(false) }.disabled(models.preparing != nil)
             }.padding(.horizontal, 30).padding(.top, 40).padding(.bottom, 8)
             ScrollView {
                 VStack(spacing: 0) {
@@ -157,6 +177,7 @@ struct NativeOnboardingView: View {
         }
         .font(NativeTypography.body())
         .foregroundStyle(NativePalette.text(scheme))
+        .background { NativeOnboardingWaves() }
         .background(NativePalette.background(scheme))
         .tint(NativePalette.accent(scheme))
         .toggleStyle(NativeToggleStyle())
@@ -178,11 +199,11 @@ struct NativeOnboardingView: View {
                         try? await Task.sleep(for: .milliseconds(200))
                         model.refreshPermissions(); checking = false
                     }
-                }.buttonStyle(NativeBorderlessButtonStyle()).disabled(checking)
+                }.buttonStyle(NativeControlButtonStyle()).disabled(checking)
             } else {
                 Button("Back") { model.back() }
                     .buttonStyle(NativeControlButtonStyle())
-                    .overlay { Capsule().strokeBorder(scheme == .dark ? Color.white : NativePalette.text(scheme), lineWidth: 1).allowsHitTesting(false) }
+                    .overlay { RoundedRectangle(cornerRadius: 100, style: .circular).strokeBorder(scheme == .dark ? Color.white : NativePalette.text(scheme), lineWidth: 1).allowsHitTesting(false) }
                     .disabled(models.preparing != nil || recording.editingShortcut != nil)
             }
             Spacer()
@@ -190,6 +211,7 @@ struct NativeOnboardingView: View {
             case .permissions:
                 Button("Continue") { model.advance() }
                     .disabled(!model.canAdvance || requesting)
+                    .background(NativePalette.background(scheme), in: RoundedRectangle(cornerRadius: 100, style: .circular))
             case .model:
                 if models.preparing != nil {
                     Button("Cancel") { models.cancelPreparation() }
@@ -281,7 +303,7 @@ struct NativeOnboardingView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if selectedModel == .redux { Text("Recommended").font(NativeTypography.caption).foregroundStyle(.lilloSecondary) }
-            }.padding(.horizontal, 16).padding(.vertical, 18)
+            }.padding(.horizontal, NativeCardLayout.horizontal).padding(.vertical, 18)
                 .multilineTextAlignment(.leading).modifier(NativeTableSurface()).frame(maxWidth: 420)
             if models.preparing == nil {
                 Button("Other Models") { showOtherModels.toggle() }.buttonStyle(NativeBorderlessButtonStyle())
@@ -299,7 +321,7 @@ struct NativeOnboardingView: View {
                     }
                 }
             }
-            if let error = models.error { Text(error).font(NativeTypography.detail).foregroundStyle(.orange).textSelection(.enabled) }
+            if let error = models.error { NativeNotice(error).textSelection(.enabled) }
         }.frame(maxWidth: .infinity)
     }
     private var preparationText: String {
@@ -336,10 +358,11 @@ struct NativeOnboardingView: View {
                             .padding(.horizontal, 20).allowsHitTesting(false)
                     }
                 }
+                .background(NativePalette.background(scheme), in: RoundedRectangle(cornerRadius: 16))
                 .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(NativePalette.line(scheme), lineWidth: 1) }
                 .frame(maxWidth: 400)
                 .accessibilityLabel("Try your first dictation")
-            if let error = recording.error { Text(error).font(NativeTypography.detail).foregroundStyle(.orange).textSelection(.enabled) }
+            if let error = recording.error { NativeNotice(error).textSelection(.enabled) }
         }
     }
     private func permissionRow(_ title: String, detail: String, granted: Bool, action: @escaping () -> Void) -> some View {
@@ -348,7 +371,7 @@ struct NativeOnboardingView: View {
             VStack(alignment: .leading, spacing: 4) { Text(title).font(NativeTypography.body()); Text(detail).font(NativeTypography.detail).foregroundStyle(.lilloSecondary) }
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(granted ? "Allowed" : "Allow", action: action).buttonStyle(NativeBorderlessButtonStyle()).disabled(granted || requesting).frame(width: 72)
-        }.multilineTextAlignment(.leading).padding(.horizontal, 16).padding(.vertical, 12)
+        }.multilineTextAlignment(.leading).padding(NativeCardLayout.insets)
     }
     private func openPrivacy(_ pane: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)

@@ -12,7 +12,7 @@ struct NativeMeetingSurface: ViewModifier {
     @State private var hovered = false
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        content.padding(.horizontal, 22).padding(.vertical, 15)
+        content.padding(NativeCardLayout.insets)
             .contentShape(Rectangle())
             .background(NativePalette.text(scheme).opacity(hovered ? 0.025 : 0))
             .overlay(alignment: .bottom) { NativeDivider().allowsHitTesting(false) }

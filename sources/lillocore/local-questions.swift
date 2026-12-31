@@ -10,7 +10,7 @@ public struct LocalQuestions: Sendable {
     public typealias Complete = @Sendable (String, String) async throws -> MeetingAnswer
     private let complete: Complete
     public init(complete: @escaping Complete) { self.complete = complete }
-    public init(model: String = "qwen3:4b-instruct", session: URLSession = .shared, requests: LocalModelRequests = .shared) {
+    public init(model: String = "qwen3:4b-instruct", session: URLSession = LocalModelRequests.session, requests: LocalModelRequests = .shared) {
         complete = { question, evidence in
             var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
             request.httpMethod = "POST"; request.timeoutInterval = 90
@@ -47,8 +47,9 @@ public struct LocalQuestions: Sendable {
         }
         guard !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               answer.text.count <= 12000, answer.quotes.count <= 20,
-              answer.quotes.allSatisfy({ $0.count >= 8 && evidence.contains($0) }) else { throw QuestionError.unsupportedQuotes }
-        return answer
+              answer.quotes.allSatisfy({ $0.count >= 8 && evidence.contains($0) && transcript.contains($0) }) else { throw QuestionError.unsupportedQuotes }
+        // Quotes stay exactly as they appear in the transcript.
+        return MeetingAnswer(text: PlainPunctuation.clean(answer.text), quotes: answer.quotes)
     }
 
     /// Bounded local retrieval. Preserve literal source text so citations can be checked.

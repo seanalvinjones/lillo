@@ -38,9 +38,15 @@ public actor NativeHistory {
             .compactMap { directory in
                 guard let id = UUID(uuidString: directory.lastPathComponent) else { return nil }
                 let file = directory.appendingPathComponent("record.json")
-                if let data = try? Data(contentsOf: file), let record = try? JSONDecoder().decode(NativeHistoryRecord.self, from: data) {
-                    guard let text = edits["native:" + id.uuidString]?.transcript else { return record }
-                    return NativeHistoryRecord(id: record.id, created: record.created, audio: record.audio, raw: record.raw, text: text, completed: record.completed)
+                if let data = try? PrivateFiles.read(file), let record = try? JSONDecoder().decode(NativeHistoryRecord.self, from: data),
+                   record.id == id {
+                    // The folder decides where the audio lives, not a path written inside the file.
+                    let audio = root.appendingPathComponent(id.uuidString).appendingPathComponent(record.audio.lastPathComponent)
+                    return NativeHistoryRecord(id: id, created: record.created, audio: audio, raw: record.raw,
+                        text: edits["native:" + id.uuidString]?.transcript ?? record.text,
+                        // A record that points outside its own folder is damaged: keep it, never clean it up.
+                        completed: record.completed && [directory.lastPathComponent, root.lastPathComponent]
+                            .contains(record.audio.deletingLastPathComponent().lastPathComponent))
                 }
                 // An interrupted save or damaged metadata must not hide other
                 // recordings, or hide the recoverable audio from this session.

@@ -13,6 +13,7 @@ final class NativeControlRouter {
     private let workspace: NativeWorkspaceCommands?
     private let copying: NativeCopyCommands?
     private let generation: NativeGeneration?
+    private let allowsRecording: () -> Bool
     private let quit: (() -> Void)?
     private var quitPending = false
     private var quitDelivered = false
@@ -23,12 +24,14 @@ final class NativeControlRouter {
     init(models: NativeModelSettings, state: @escaping () -> [String: Any],
          skip: @escaping () -> Void, cancel: @escaping () -> Void, capture: NativeCaptureCommands? = nil,
          workspace: NativeWorkspaceCommands? = nil, copying: NativeCopyCommands? = nil, generation: NativeGeneration? = nil,
+         allowsRecording: @escaping () -> Bool = { true },
          quit: (() -> Void)? = nil) {
         self.models = models; self.state = state; self.skip = skip; self.cancel = cancel
         self.capture = capture
         self.workspace = workspace
         self.copying = copying
         self.generation = generation
+        self.allowsRecording = allowsRecording
         self.quit = quit
     }
 
@@ -64,6 +67,8 @@ final class NativeControlRouter {
                 result = ["copied": true, "characters": count] as [String: Any]
             case "status": result = state().merging(capture?.status ?? [:]) { _, current in current }
             case "dictation.start", "dictation.stop", "dictation.toggle", "dictation.toggle-polished", "meeting.start", "meeting.stop", "meeting.toggle":
+                // Stopping always works. Only starting the microphone needs the owner's permission.
+                guard operation.hasSuffix(".stop") || allowsRecording() else { throw ControlFailure(NativeExternalRecording.refusal) }
                 guard let capture else { throw ControlFailure("Recording controls are unavailable") }
                 try capture.request(operation)
                 result = ["accepted": true, "check": "status"] as [String: Any]
@@ -126,6 +131,14 @@ final class NativeControlRouter {
     }
 }
 
+/// Other programs on this Mac can ask Lillo to do things. Recording uses Lillo's
+/// own microphone permission, so they may start it only when the owner allows it.
+enum NativeExternalRecording {
+    static let key = "nativeAllowExternalRecording"
+    static let refusal = "Turn on “Let other apps start recording” in Lillo Settings first"
+    static var allowed: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
 private struct ControlFailure: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
@@ -160,7 +173,7 @@ final class NativeControlHost {
              "meeting_processing": NativeMeetingModel.shared.processingID != nil]
         }, skip: { NativeRecordingModel.shared.skip() }, cancel: { NativeRecordingModel.shared.cancel() },
         capture: NativeCaptureCommands(recording: .shared, meetings: .live()), workspace: NativeWorkspaceCommands(), copying: .shared,
-        generation: NativeGeneration(), quit: { NSApp.terminate(nil) })
+        generation: NativeGeneration(), allowsRecording: { NativeExternalRecording.allowed }, quit: { NSApp.terminate(nil) })
         let directory = URL(fileURLWithPath: "/tmp/lillo-native-" + UUID().uuidString)
         let server = try LocalControlServer(directory: directory, replied: { data in await router.didReply(to: data) }) { data in await router.handle(data) }
         do {

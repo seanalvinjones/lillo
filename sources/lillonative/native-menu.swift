@@ -4,10 +4,10 @@ import Combine
 import LilloCore
 
 enum NativeShortcutStartup {
-    static var isPreview: Bool { Bundle.main.bundleIdentifier != "ca.theliminals.lillo" }
+    static var isPreview: Bool { Bundle.main.bundleIdentifier != "ca.theliminals.lillo.portfolio" }
     static func shouldRestore(bundleID: String?, setupComplete: Bool, preference: Bool?,
                               permissionsReady: Bool, conflictingApp: Bool) -> Bool {
-        bundleID == "ca.theliminals.lillo" && setupComplete && preference != false
+        bundleID == "ca.theliminals.lillo.portfolio" && setupComplete && preference != false
             && permissionsReady && !conflictingApp
     }
 }

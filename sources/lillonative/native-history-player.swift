@@ -38,6 +38,7 @@ import LilloCore
         if position >= duration { handle.seek(0); position = 0 }
         isPlaying = handle.play()
         if !isPlaying { error = "Recording could not be played."; return }
+        error = nil
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
@@ -77,7 +78,7 @@ struct NativeHistoryAudio: View {
                     Spacer()
                 }
             }
-            if active, let error = playback.error { Text(error).font(NativeTypography.caption).foregroundStyle(.orange) }
+            if active, let error = playback.error { NativeNotice(error) }
         }.onDisappear { if active { playback.stop() } }
     }
     private func time(_ seconds: Double) -> String {

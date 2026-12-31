@@ -37,7 +37,7 @@ struct NativeWritingSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
             if let error = model.error {
-                Text(error).font(NativeTypography.caption).foregroundStyle(.orange).textSelection(.enabled)
+                NativeNotice(error).textSelection(.enabled)
                 if !model.loaded { Button("Try again") { Task { await load() } } }
                 else { Button("Reload saved preferences") { Task { await model.load(force: true) } } }
             }

@@ -21,14 +21,33 @@ enum NativeVisualAssets {
     }()
 
     static func image(_ name: String) -> NSImage? {
-        NSImage(contentsOf: Bundle.module.resourceURL!.appendingPathComponent(name))
+        NativeResources.root.flatMap { NSImage(contentsOf: $0.appendingPathComponent(name)) }
+    }
+}
+
+/// Artwork, fonts and sounds. An app made by build-app.sh carries its own copy;
+/// a plain `swift build` reads the copy SwiftPM puts beside the executable.
+enum NativeResources {
+    static let root: URL? = {
+        if let packaged = Bundle.main.resourceURL,
+           FileManager.default.fileExists(atPath: packaged.appendingPathComponent("lillo-museum.svg").path) { return packaged }
+        return Bundle.module.resourceURL
+    }()
+}
+
+/// Opens a folder in Finder. Saved paths are data, so a file or app is never launched.
+enum NativeFolder {
+    @MainActor static func open(_ url: URL) {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        guard values?.isDirectory == true, values?.isPackage != true else { return }
+        NSWorkspace.shared.open(url)
     }
 }
 
 /// The original app's bundled fonts, not approximate system replacements.
 @MainActor enum NativeTypography {
     private static let names: [String: String] = {
-        let root = Bundle.module.resourceURL!
+        guard let root = NativeResources.root else { return [:] }
         var names: [String: String] = [:]
         for file in ["inter-variable", "lt-museum-light"] {
             let url = root.appendingPathComponent(file + ".ttf")

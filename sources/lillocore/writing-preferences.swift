@@ -12,7 +12,16 @@ public struct PolishingPrompt: Codable, Sendable, Equatable, Identifiable {
     public init(id: String = UUID().uuidString, name: String, prompt: String) {
         self.id = id; self.name = name; self.prompt = prompt
     }
-    // Only dictations with repair cues need the longer editing instructions.
+    /// Plain cleanup prompts promise to return the same transcript, corrected. Only
+    /// these can be applied a few sentences at a time; a prompt that restructures
+    /// the whole dictation must see all of it at once.
+    static func isPlainCleanup(_ instructions: String?) -> Bool {
+        guard let instructions else { return true }
+        return instructions.range(of: #"(?i)\bmeaning\b"#, options: .regularExpression) != nil
+            && instructions.range(of: #"(?i)return only the (cleaned|corrected) (transcript|text)"#, options: .regularExpression) != nil
+    }
+    // Plain cleanup always carries the correction instructions, so the preloaded
+    // prompt is reused whatever was said. Other prompts get them only on a cue.
     // Leave saved templates and the unedited transcript intact.
     private static func hasRepairCue(_ input: String) -> Bool {
         input.range(of: #"(?i)\b(actually|never\s?mind|i mean|scratch that|make that|sorry|correction|rather|no[,.! ]+i meant|i meant|no,)"#, options: .regularExpression) != nil
@@ -22,6 +31,7 @@ public struct PolishingPrompt: Codable, Sendable, Equatable, Identifiable {
         let substituted = template.contains("${output}")
         let system = substituted ? standard.prompt : template
         let user = substituted ? template.replacingOccurrences(of: "${output}", with: input) : input
+        if isPlainCleanup(instructions) { return (system + "\n" + repairInstructions, user) }
         guard hasRepairCue(input) else { return (system, user) }
         return (system + "\n" + repairInstructions,
                 user + "\nApply all spoken corrections, including quantity changes. Return only the final text.")
@@ -34,6 +44,8 @@ public struct PolishingPrompt: Codable, Sendable, Equatable, Identifiable {
         Meet me Tuesday, actually Wednesday at noon. → Meet me Wednesday at noon.
         Send the deck to Sam, oh actually never mind, I mean Maya, before lunch. → Send the deck to Maya before lunch.
         I actually like the first design. → I actually like the first design.
+        Order five chairs for the office. Actually, make that six. Then call Jo. → Order six chairs for the office. Then call Jo.
+        Ship it Monday. No, wait, Thursday, and tell the the team. → Ship it Thursday, and tell the team.
         """
     public static let standard = PolishingPrompt(id: "native-default", name: "Clean dictation", prompt: "Fix dictation punctuation and obvious speech errors. Preserve meaning and all details. Return only the corrected text.")
 }

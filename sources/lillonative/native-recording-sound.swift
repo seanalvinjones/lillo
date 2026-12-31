@@ -67,7 +67,7 @@ private enum NativeSoundPlayer {
         let suffix = start ? "start" : "stop"
         let theme = ["marimba", "pop", "custom"].contains(preferences.theme.lowercased()) ? preferences.theme.lowercased() : "marimba"
         let name = "\(theme)_\(suffix).wav"
-        let root = theme == "custom" ? LibraryStore.productionDirectory : Bundle.main.resourceURL
+        let root = theme == "custom" ? LibraryStore.productionDirectory : NativeResources.root
         guard let root, let cue = NSSound(contentsOf: root.appendingPathComponent(name), byReference: true) else {
             NativeAudioSettings.shared.error = "The selected feedback sound is unavailable."
             return 0

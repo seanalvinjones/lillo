@@ -24,5 +24,6 @@ elif [[ -n "${LILLO_SDK_PATH:-}" ]]; then
 fi
 case "$NATIVE_COMMAND" in
   build|run) exec "$NATIVE_SWIFT" "$NATIVE_COMMAND" --package-path "$NATIVE_ROOT" --build-system native --disable-index-store "$@" ;;
-  *) echo "Use build or run" >&2; exit 2 ;;
+  test) exec "$NATIVE_SWIFT" test --package-path "$NATIVE_ROOT" --build-system native --disable-index-store --disable-xctest --enable-swift-testing "$@" ;;
+  *) echo "Use build, test or run" >&2; exit 2 ;;
 esac

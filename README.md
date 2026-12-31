@@ -78,31 +78,36 @@ lillo meeting list --limit 10
 lillo meeting transcript MEETING_ID
 ```
 
-This repository has an earlier [MCP server](mcp/lillo.py) that reads only the preview’s own library. To try it, configure your client to run this command with an absolute path.
+The [MCP server](mcp/lillo.py) in this repository reads only the library of an app you build yourself, not the one from the download. [How to connect it](mcp/README.md).
+
+## Build it yourself
+
+This is the source of Lillo 1.1.36. You need an Apple silicon Mac (M1 or later) running macOS 26 or later, Apple’s Command Line Tools or Xcode, [Homebrew](https://brew.sh) and [Rust](https://rustup.rs). I build it with Swift 6.4 and the macOS 26.5 SDK.
 
 ```sh
-/usr/bin/python3 -I /absolute/path/to/lillo/mcp/lillo.py
-```
-
-## Build the source preview on macOS
-
-Choose **Explore Preview** in setup to browse the app without a speech engine. This preview builds the native interface and core logic. Live dictation requires separate speech workers and model files. The source here is an earlier preview and trails the beta download.
-
-The supported target is an Apple silicon Mac (M1 or later) running macOS 26 or later. Other Mac configurations haven’t been verified. To build, install Swift 6.2 or later, Homebrew and Apple’s Command Line Tools or Xcode. I built it on Apple silicon with Swift 6.4 and the macOS 26.5 SDK.
-
-```sh
-brew install swift sqlite
+brew install swift sqlite cmake
 export LILLO_SQLITE_LIB_DIR="$(brew --prefix sqlite)/lib"
-bash scripts/swift-native.sh build --jobs 2
+bash scripts/build-app.sh
 ```
 
-The built executable is in `.build/debug/LilloNative`. The build script prefers Homebrew Swift and the macOS 26 SDK when available. If your macOS 27 SDK is missing the SwiftUI State macro plugin, set `LILLO_SDK_PATH` to the path of a macOS 26 SDK.
+The first build downloads the speech model (731 MB) and checks it. The app ends up at `.build/app/Lillo Source.app`. Move it to Applications before you open it, so macOS keeps its permissions in one place. It has its own name and data folder, so it won’t touch the Lillo you downloaded.
+
+By default the app is signed for your Mac only, and macOS asks for permissions again after each build. If you have a code-signing certificate, put its name in `LILLO_SIGNING_IDENTITY` to avoid that.
+
+To work on the interface without the speech engines, run these instead. Choose **Explore Preview** in setup to look around.
+
+```sh
+bash scripts/swift-native.sh run
+bash scripts/swift-native.sh test --no-parallel
+```
+
+The tests use made-up data. They don’t record, paste or open windows. If your macOS 27 SDK is missing the SwiftUI State macro plugin, set `LILLO_SDK_PATH` to the path of a macOS 26 SDK.
 
 ## Where the data goes
 
 The [library reader](sources/lillocore/library-store.swift) opens older SQLite databases read-only. I use a recent SQLite build because the system version failed to open a closed database in write-ahead logging mode when the sidecar files were missing. [Native meetings](sources/lillocore/native-meetings.swift) have their own storage.
 
-The preview uses `~/Library/Application Support/ca.theliminals.lillo.portfolio`. Recordings and transcripts can contain sensitive information. Optional [text cleanup](sources/lillocore/polishing-provider.swift) can send text to a configured provider. Check the endpoint before using private material.
+An app you build yourself uses `~/Library/Application Support/ca.theliminals.lillo.portfolio`. Recordings and transcripts can contain sensitive information. Optional [text cleanup](sources/lillocore/polishing-provider.swift) can send text to a configured provider. Check the endpoint before using private material.
 
 ## Help and support
 
@@ -112,7 +117,9 @@ The preview uses `~/Library/Application Support/ca.theliminals.lillo.portfolio`.
 
 ## Credits
 
-- [Handy](notices/handy.txt) by CJ Pais was the starting point for the earlier app.
+- [Handy](notices/handy.txt) by CJ Pais was the starting point for the earlier app. The recording sounds come from Handy too.
+- Speech recognition uses NVIDIA’s [Parakeet Unified English 0.6B](handy-stream-helper/licenses/model-attribution.md) model (CC BY 4.0), converted by handy-computer. It runs on [transcribe.cpp](handy-stream-helper/licenses/transcribe-cpp-license.txt) and [ggml](handy-stream-helper/licenses/ggml-license.txt), both MIT.
+- [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache 2.0) runs the other speech models and tells speakers apart.
 - [LT Museum Light](sources/lillonative/resources/lt-museum-license.txt) by LyonsType is used for headings and the Lillo wordmark. [Inter](sources/lillonative/resources/inter-ofl.txt) is used for body text and controls. Both are licensed under the SIL Open Font License 1.1.
 - The sidebar uses [Lucide](notices/lucide.txt), including artwork derived from Feather. The [MCP symbol](https://github.com/modelcontextprotocol/docs) is credited to [Anthropic and contributors](notices/mcp.txt).
 - [SQLite](https://www.sqlite.org/copyright.html) is linked locally.

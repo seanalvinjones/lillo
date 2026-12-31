@@ -7,6 +7,7 @@ public final class NativeInstanceLease: @unchecked Sendable {
     private let descriptor: Int32
     public init(directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         let path = directory.appendingPathComponent("native-instance.lock").path
         let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw Failure("Cannot open the native instance lock") }

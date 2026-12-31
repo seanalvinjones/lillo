@@ -57,7 +57,10 @@ public struct DictationSession: Sendable {
         original = ""
     }
 
+    /// Longest wait after release. Local cleanup writes roughly 25 words a second,
+    /// so a fixed limit would always abandon a long passage.
     public static func polishingBudget(wordCount: Int) -> Duration {
-        .seconds(wordCount <= 5 ? 1 : wordCount <= 10 ? 2 : 3)
+        if wordCount <= 10 { return .seconds(wordCount <= 5 ? 1 : 2) }
+        return .milliseconds(min(8000, max(4000, 2000 + 70 * wordCount)))
     }
 }

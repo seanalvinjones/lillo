@@ -59,7 +59,7 @@ struct NativeMeetingRow: View {
                 }
                 Text(status).font(NativeTypography.caption).foregroundStyle(.lilloSecondary).lineLimit(1).fixedSize()
             }
-        }.padding(.vertical, 5).contentShape(Rectangle())
+        }.contentShape(Rectangle())
             .onAppear { title = record.title }
             .onChange(of: record.title) { _, value in if !editing { title = value } }
             .onChange(of: editing) { _, value in
@@ -108,7 +108,7 @@ struct NativeMeetingDetail: View {
                     }
                     Spacer()
                     if !record.segments.contains(where: { $0.source == "imported" }) {
-                        Button { NSWorkspace.shared.open(record.directory) } label: { Image(systemName: "folder") }
+                        Button { NativeFolder.open(record.directory) } label: { Image(systemName: "folder") }
                             .buttonStyle(NativePlainButtonStyle()).help("Show recordings").accessibilityLabel("Show recordings")
                     }
                 }
@@ -122,10 +122,10 @@ struct NativeMeetingDetail: View {
                     Button("Resume transcription", systemImage: "arrow.clockwise") { meetings.transcribe(record) }
                 }
                 if !record.segments.isEmpty { transcript }
-                Button("Show recordings", systemImage: "folder") { NSWorkspace.shared.open(record.directory) }
+                Button("Show recordings", systemImage: "folder") { NativeFolder.open(record.directory) }
                     .buttonStyle(NativeBorderlessButtonStyle())
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 16)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, inline ? 0 : 16)
     }
     private var transcript: some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -13,7 +13,7 @@ struct OriginalMeetingRow: View {
                 .onSubmit { save() }
                 .accessibilityHint("Edit the meeting title inline")
             Text(String(record.createdAt.prefix(10))).font(NativeTypography.caption).fixedSize().foregroundStyle(.lilloSecondary)
-        }.padding(.vertical, 5).contentShape(Rectangle())
+        }.contentShape(Rectangle())
             .onAppear { title = model.title(record) }
             .onChange(of: model.title(record)) { _, value in if !editing { title = value } }
             .onChange(of: editing) { _, focused in if !focused { save() } }
@@ -34,7 +34,7 @@ struct OriginalMeetingDetail: View {
         VStack(alignment: .leading, spacing: 20) {
             OriginalMeetingDetailHeader(record: record, model: model, onDeleted: onDeleted)
             if let folder = record.folder {
-                Button("Show recordings", systemImage: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) }.buttonStyle(NativeBorderlessButtonStyle())
+                Button("Show recordings", systemImage: "folder") { NativeFolder.open(URL(fileURLWithPath: folder)) }.buttonStyle(NativeBorderlessButtonStyle())
             }
             NativeDivider()
             if model.loadingTranscript || model.loadedMeetingID != record.id {

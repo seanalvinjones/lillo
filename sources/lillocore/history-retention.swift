@@ -43,7 +43,7 @@ extension NativeHistory {
         guard !ids.isEmpty else { return 0 }
         let rootValues = try root.resourceValues(forKeys: [.isSymbolicLinkKey])
         guard rootValues.isSymbolicLink != true else { throw CocoaError(.fileWriteNoPermission) }
-        let recordsByID = Dictionary(uniqueKeysWithValues: try records().map { ($0.id, $0) })
+        let recordsByID = Dictionary(try records().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard ids.allSatisfy({ recordsByID[$0] != nil }) else { throw CocoaError(.fileNoSuchFile) }
         let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
         var count = 0

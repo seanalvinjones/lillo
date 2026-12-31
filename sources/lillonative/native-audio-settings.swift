@@ -181,7 +181,7 @@ struct NativeAudioSettingsView: View {
                 NativeChoice(title: "Output device", selection: $settings.sound.output, options: outputOptions).disabled(!settings.sound.feedback)
             }
             NativeDivider()
-            NativePercentageRow(title: "Volume", value: $settings.sound.volume).padding(.horizontal, 16).disabled(!settings.sound.feedback)
+            NativePercentageRow(title: "Volume", value: $settings.sound.volume).padding(.horizontal, NativeCardLayout.horizontal).disabled(!settings.sound.feedback)
         }.onAppear { settings.refresh() }
         HStack {
             Button {

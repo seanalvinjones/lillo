@@ -39,13 +39,13 @@ public actor LibraryQuestions {
             var score: Int
             let nativeText: String?
         }
-        let titles = try await edits.titles()
+        let titles = try await edits.titles(), removed = try await edits.removedIDs()
         var candidates: [String: Candidate] = [:]
         for term in terms {
             try Task.checkCancellation()
             let matches = try await library.searchMeetings(query: term, titles: titles, limit: 31)
             more = more || matches.count > 30
-            for match in matches.prefix(30) {
+            for match in matches.prefix(30) where !removed.contains(match.id) {
                 if candidates[match.id] != nil { candidates[match.id]?.score += 1 }
                 else { candidates[match.id] = Candidate(id: match.id, title: match.title, date: match.createdAt, score: 1, nativeText: nil) }
             }

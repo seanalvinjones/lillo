@@ -11,6 +11,7 @@ These files are covered by this notice:
 - `sources/lillonative/resources/lillo-museum.svg`
 - `sources/lillonative/resources/lillo-official.svg`
 - `sources/lillonative/resources/lillo-station.webp`
+- `sources/lillonative/resources/lillo-waves.webp`
 - the images in `docs/`
 
 Third-party fonts, icons and code keep their own licenses. See the other files in this folder.

@@ -16,6 +16,8 @@ struct NativeMeetingTranscriptEditor: View {
     @State private var draft = ""
     @State private var saved = ""
     @State private var loaded = false
+    @State private var requested: String?
+    @State private var saving: Task<Void, Never>?
     @State private var error: String?
 
     var body: some View {
@@ -58,7 +60,7 @@ struct NativeMeetingTranscriptEditor: View {
                 .frame(minHeight: 220, idealHeight: 340, maxHeight: 460)
                 .accessibilityLabel("Meeting transcript")
             }
-            if let error { Text(error).font(NativeTypography.caption).foregroundStyle(.orange) }
+            if let error { NativeNotice(error) }
         }
         .task(id: meetingID) { await load() }
         .onChange(of: sourceText) { old, new in
@@ -82,15 +84,19 @@ struct NativeMeetingTranscriptEditor: View {
     }
 
     private func save() {
-        guard loaded, draft != saved else { return }
-        let value = draft
-        Task {
+        // Saves run one after another, so an older draft can never land last.
+        guard loaded, draft != (requested ?? saved) else { return }
+        let value = draft, previous = saving
+        requested = value
+        saving = Task {
+            await previous?.value
             do {
                 _ = try await LibraryEdits(root: directory.appendingPathComponent("native-library-edits"))
                     .update(meetingID: meetingID, transcript: value)
                 saved = value
+                if requested == value { requested = nil }
                 error = nil
-            } catch { self.error = "The transcript edit could not be saved. \(error.localizedDescription)" }
+            } catch { if requested == value { requested = nil }; self.error = "The transcript edit could not be saved. \(error.localizedDescription)" }
         }
     }
 }

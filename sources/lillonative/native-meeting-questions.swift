@@ -89,7 +89,7 @@ struct MeetingQuestionsView: View {
                     }
                 }.buttonStyle(NativeBorderlessButtonStyle())
                 NativeDivider()
-                if let error = model.error { Text(error).font(NativeTypography.detail).foregroundStyle(.orange).textSelection(.enabled) }
+                if let error = model.error { NativeNotice(error).textSelection(.enabled) }
                 ForEach(model.entries.reversed()) { entry in
                     VStack(alignment: .leading, spacing: 9) {
                         Text(entry.question).font(NativeTypography.body())

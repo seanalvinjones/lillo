@@ -15,7 +15,7 @@ public struct NativeMeeting: Codable, Identifiable, Sendable, Hashable {
     public enum Status: String, Codable, Sendable { case recording, transcribing, complete, interrupted, failed }
     public let id: UUID
     public let created: Date
-    public let directory: URL
+    public internal(set) var directory: URL
     public var title: String
     // Only newly recorded, unnamed meetings opt in. Old records stay untouched.
     public var needsTitle: Bool?
@@ -83,8 +83,7 @@ public actor NativeMeetings {
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).compactMap { directory in
             guard let id = UUID(uuidString: directory.lastPathComponent) else { return nil }
-            if let data = try? Data(contentsOf: directory.appendingPathComponent("meeting.json")),
-               let record = try? JSONDecoder().decode(NativeMeeting.self, from: data) { return record }
+            if let record = try? stored(id: id) { return record }
             let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
             guard files.contains(where: { $0.pathExtension == "caf" }) else { return nil }
             let created = (try? directory.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
@@ -141,7 +140,7 @@ public actor NativeMeetings {
     public func applyGeneratedNotes(id: UUID, expected: String, generated: String) throws -> Bool {
         Self.writeLock.lock(); defer { Self.writeLock.unlock() }
         let directory = root.appendingPathComponent(id.uuidString)
-        var meeting = try JSONDecoder().decode(NativeMeeting.self, from: Data(contentsOf: directory.appendingPathComponent("meeting.json")))
+        var meeting = try stored(id: id)
         guard meeting.notes == expected else {
             try generated.write(to: directory.appendingPathComponent("generated-notes-\(UUID().uuidString).md"), atomically: true, encoding: .utf8)
             return false
@@ -151,9 +150,19 @@ public actor NativeMeetings {
         return true
     }
 
+    /// The folder decides which meeting this is and where its audio lives. Paths
+    /// written inside the file are never followed.
+    private func stored(id: UUID) throws -> NativeMeeting {
+        let directory = root.appendingPathComponent(id.uuidString)
+        let data = try PrivateFiles.read(directory.appendingPathComponent("meeting.json"), maximum: 64_000_000)
+        var meeting = try JSONDecoder().decode(NativeMeeting.self, from: data)
+        guard meeting.id == id else { throw CocoaError(.fileReadCorruptFile) }
+        meeting.directory = directory
+        return meeting
+    }
+
     private func load(id: UUID) throws -> NativeMeeting {
-        let file = root.appendingPathComponent(id.uuidString).appendingPathComponent("meeting.json")
-        if let data = try? Data(contentsOf: file), let meeting = try? JSONDecoder().decode(NativeMeeting.self, from: data) { return meeting }
+        if let meeting = try? stored(id: id) { return meeting }
         guard let recovered = try records().first(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
         return recovered
     }

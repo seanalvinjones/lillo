@@ -20,3 +20,4 @@ struct NativeSidebarIcon: View {
         if let image = Self.images[name] { Image(nsImage: image).resizable().renderingMode(.template).scaledToFit() }
     }
 }
+

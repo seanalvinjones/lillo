@@ -92,7 +92,7 @@ final class NativeMeetingModel: ObservableObject {
         guard !NativeAppConflict.isRunning else {
             error = "Quit the current Lillo app before starting a native meeting recording."; return
         }
-        NativeHistoryRetry.shared.cancel()
+        NativeHistoryRetry.shared.interrupt()
         NativeHistoryPlayback.shared.stop()
         starting = true; defer { starting = false; startingID = nil }
         cancelSpeakerAnalysis()
@@ -152,7 +152,7 @@ final class NativeMeetingModel: ObservableObject {
     }
 
     func transcribe(_ record: NativeMeeting) {
-        NativeHistoryRetry.shared.cancel()
+        NativeHistoryRetry.shared.interrupt()
         guard !shuttingDown else { return }
         cancelSpeakerAnalysis()
         guard processingID == nil else {
@@ -365,7 +365,7 @@ final class NativeMeetingModel: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
     func delete(_ record: NativeMeeting) async -> Bool {
-        guard activeID != record.id, processingID != record.id else {
+        guard activeID != record.id, startingID != record.id, processingID != record.id else {
             error = "Stop this meeting before deleting it."
             return false
         }
@@ -375,6 +375,10 @@ final class NativeMeetingModel: ObservableObject {
         pendingIDs.removeAll { $0 == record.id }
         do {
             try await store.remove(id: record.id)
+            // The summary and saved questions quote the meeting, so they go to the Trash too.
+            let key = "native:" + record.id.uuidString
+            try? await LibraryEdits(root: directory.appendingPathComponent("native-library-edits")).remove(meetingID: key)
+            try? await MeetingAnswers(root: answersRoot).remove(meetingID: key)
             records.removeAll { $0.id == record.id }
             speakerEvidence[record.id] = nil
             speakerNames[record.id] = nil

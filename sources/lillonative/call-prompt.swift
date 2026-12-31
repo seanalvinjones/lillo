@@ -79,6 +79,7 @@ struct CallGate {
                 guard enabled else {
                     dismiss(); gate = CallGate(); continue
                 }
+                if offeredApp != nil, busy || Date() >= deadline { dismiss() }
                 guard let apps = await Task.detached(priority: .utility, operation: { CallAudio.active() }).value,
                       !Task.isCancelled else { continue }
                 if let offeredApp, busy || !apps.contains(offeredApp) || Date() >= deadline { dismiss() }

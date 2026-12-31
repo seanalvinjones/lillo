@@ -31,7 +31,7 @@ public struct LocalNotes: Sendable {
     public typealias Generate = @Sendable (String) async throws -> String
     private let generate: Generate
     public init(generate: @escaping Generate) { self.generate = generate }
-    public init(model: String = "qwen3:4b-instruct", template: MeetingNoteTemplate = .general, session: URLSession = .shared, requests: LocalModelRequests = .shared, titleOnly: Bool = false) {
+    public init(model: String = "qwen3:4b-instruct", template: MeetingNoteTemplate = .general, session: URLSession = LocalModelRequests.session, requests: LocalModelRequests = .shared, titleOnly: Bool = false) {
         generate = { transcript in
             var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
             request.httpMethod = "POST"; request.timeoutInterval = 90
@@ -60,9 +60,19 @@ public struct LocalNotes: Sendable {
         return title
     }
 
+    /// Words, with any span too long for one request cut up (some languages use no spaces).
+    static func spans(_ text: String, limit: Int = 12000) -> [Substring] {
+        text.split(whereSeparator: \.isWhitespace).flatMap { word -> [Substring] in
+            guard word.utf8.count > limit else { return [word] }
+            var parts: [Substring] = [], rest = word
+            while !rest.isEmpty { parts.append(rest.prefix(limit)); rest = rest.dropFirst(limit) }
+            return parts
+        }
+    }
+
     public func notes(from transcript: String) async throws -> String {
         var chunks: [String] = [], chunk = "", length = 0
-        for word in transcript.split(whereSeparator: \.isWhitespace) {
+        for word in Self.spans(transcript) {
             let count = word.count
             if length + 1 + count > 12000, length > 0 {
                 chunks.append(chunk); chunk = ""; length = 0
@@ -80,6 +90,6 @@ public struct LocalNotes: Sendable {
             try Task.checkCancellation()
             notes.append(chunks.count == 1 ? result : "## Part \(index + 1)\n\n\(result)")
         }
-        return notes.joined(separator: "\n\n")
+        return PlainPunctuation.clean(notes.joined(separator: "\n\n"))
     }
 }

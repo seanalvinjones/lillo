@@ -4,6 +4,10 @@ import Foundation
 /// Streams a preserved recording into Redux's 16 kHz mono Float32 format.
 /// Memory use is bounded regardless of meeting length; original audio is untouched.
 public enum ReduxAudio {
+    public struct EmptyRecording: LocalizedError {
+        public var errorDescription: String? { "No audio recorded." }
+    }
+
     // AVAudioConverter invokes this input callback synchronously. The context
     // never escapes a single conversion and has no concurrent users.
     private final class InputContext: @unchecked Sendable {
@@ -21,7 +25,7 @@ public enum ReduxAudio {
         let rate = source.processingFormat.sampleRate
         let start = AVAudioFramePosition(min(Double(source.length), startTime * rate))
         let end = duration.map { AVAudioFramePosition(min(Double(source.length), Double(start) + $0 * rate)) } ?? source.length
-        guard end > start else { throw ReduxFailure.helper("No microphone audio was captured. Try recording again.") }
+        guard end > start else { throw EmptyRecording() }
         source.framePosition = start
         guard let target = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
               let converter = AVAudioConverter(from: source.processingFormat, to: target),
@@ -66,7 +70,7 @@ public enum ReduxAudio {
                 throw RecordingFailure.invalidFormat
             }
         }
-        guard count > 0 else { throw ReduxFailure.helper("No microphone audio was captured. Try recording again.") }
+        guard count > 0 else { throw EmptyRecording() }
         // ASR requires 300 ms at 16 kHz. Preserve short utterances; pad only
         // the inference copy, never the original recording or capture duration.
         if count < 4800 {

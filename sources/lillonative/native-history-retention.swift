@@ -7,7 +7,7 @@ final class NativeHistoryRetentionSettings: ObservableObject {
     private let defaults: UserDefaults
     @Published var limit: Int { didSet {
         let bounded = min(1000, max(0, limit))
-        if limit != bounded { limit = bounded; return }
+        if limit != bounded { limit = bounded }
         cleanup?.cancel(); defaults.set(limit, forKey: "nativeHistoryLimit")
     } }
     @Published var period: HistoryRetentionPeriod { didSet { cleanup?.cancel(); defaults.set(period.rawValue, forKey: "nativeHistoryRetention") } }
@@ -33,7 +33,7 @@ final class NativeHistoryRetentionSettings: ObservableObject {
     }
     func cleanIfIdle() async {
         let meetings = NativeMeetingModel.shared
-        guard Bundle.main.bundleIdentifier == "ca.theliminals.lillo", period != .never, !running,
+        guard Bundle.main.bundleIdentifier == "ca.theliminals.lillo.portfolio", period != .never, !running,
               NativeRecordingModel.shared.phase == .idle,
               NativeHistoryRetry.shared.activeID == nil, NativeHistoryPlayback.shared.activeID == nil,
               meetings.activeID == nil, meetings.processingID == nil, meetings.pendingIDs.isEmpty,
@@ -69,7 +69,10 @@ final class NativeHistoryRetentionSettings: ObservableObject {
                     let id = "native:" + record.id.uuidString
                     return edits[id]?.removed == true && !saved(id) ? id : nil
                 }
-                let allRemovalIDs = planned.union(alreadyRemovedNative)
+                try Task.checkCancellation()
+                // Something saved while the library was being read must stay.
+                let latest = try await editStore.snapshot()
+                let allRemovalIDs = planned.union(alreadyRemovedNative).filter { latest[$0]?.favourite != true }
                 let nativeIDs = Set(allRemovalIDs.compactMap { id -> UUID? in
                     guard id.hasPrefix("native:") else { return nil }
                     return UUID(uuidString: String(id.dropFirst(7)))
@@ -78,6 +81,7 @@ final class NativeHistoryRetentionSettings: ObservableObject {
                     try FileManager.default.trashItem(at: url, resultingItemURL: nil)
                 }
                 for id in allRemovalIDs.sorted() where id.hasPrefix("legacy:") {
+                    try Task.checkCancellation()
                     _ = try await editStore.update(id: id, removed: true)
                     changed += 1
                 }
@@ -109,7 +113,7 @@ struct NativeHistoryRetentionView: View {
                 NativeChoice(title: "Recording retention", selection: $model.period,
                     options: HistoryRetentionPeriod.allCases.map { ($0, model.label($0)) })
             }
-            if let error = model.error { Text(error).font(NativeTypography.caption).foregroundStyle(.orange).padding(16) }
+            if let error = model.error { NativeNotice(error).padding(NativeCardLayout.insets) }
         }
     }
 }

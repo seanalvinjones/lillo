@@ -18,7 +18,7 @@ public actor HistoryEdits {
     public nonisolated static func snapshot(directory: URL) throws -> [String: HistoryEdit] {
         let file = directory.appendingPathComponent("native-preferences/history-edits.json")
         guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
-        return try JSONDecoder().decode([String: HistoryEdit].self, from: Data(contentsOf: file))
+        return try JSONDecoder().decode([String: HistoryEdit].self, from: PrivateFiles.read(file))
     }
     public nonisolated static func withLockedSnapshot<T>(directory: URL, operation: ([String: HistoryEdit]) throws -> T) throws -> T {
         lock.lock(); defer { lock.unlock() }
@@ -26,7 +26,7 @@ public actor HistoryEdits {
     }
     private func read() throws -> [String: HistoryEdit] {
         guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
-        return try JSONDecoder().decode([String: HistoryEdit].self, from: Data(contentsOf: file))
+        return try JSONDecoder().decode([String: HistoryEdit].self, from: PrivateFiles.read(file))
     }
     public func update(id: String, favourite: Bool? = nil, removed: Bool? = nil, transcript: String? = nil, onlyIfMissing: Bool = false) throws -> [String: HistoryEdit] {
         guard id.hasPrefix("native:") || id.hasPrefix("legacy:"), id.count <= 100 else { throw CocoaError(.validationMissingMandatoryProperty) }

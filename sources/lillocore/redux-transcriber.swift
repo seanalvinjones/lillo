@@ -184,11 +184,9 @@ public actor ReduxTranscriber {
         try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
         let process = Process()
         process.executableURL = executable
-        var environment = ProcessInfo.processInfo.environment
-        environment["LILLO_REDUX_MODEL_DIR"] = models.path
-        environment["LILLO_ASR_PROGRESS"] = "1"
-        environment["LILLO_ASR_VARIANT"] = variant
-        process.environment = environment
+        process.environment = PrivateFiles.helperEnvironment(adding: [
+            "LILLO_REDUX_MODEL_DIR": models.path, "LILLO_ASR_PROGRESS": "1", "LILLO_ASR_VARIANT": variant
+        ])
         let inputPipe = Pipe(), outputPipe = Pipe()
         process.standardInput = inputPipe
         process.standardOutput = outputPipe

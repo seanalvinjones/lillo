@@ -60,7 +60,7 @@ struct NativeRecognitionLanguageView: View {
             NativeSettingRow(title: "Language", description: "Select the language for speech recognition. Auto detects the language automatically; choosing a specific language can improve recognition for that language.", descriptionAsHelp: true) {
                 NativeChoice(title: "Speech recognition language", selection: Binding(get: { model.language }, set: { model.select($0) }), options: options, fixedWidth: 210)
             }
-            if let error = model.error { Text(error).font(NativeTypography.caption).foregroundStyle(.orange).padding(16) }
+            if let error = model.error { NativeNotice(error).padding(NativeCardLayout.insets) }
         }
     }
 }

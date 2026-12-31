@@ -89,8 +89,8 @@ struct NativeProviderSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let error = model.error {
-                Text(error).font(NativeTypography.caption).foregroundStyle(.orange).padding(16)
-                Button("Reload provider settings") { Task { await model.load() } }.padding(.horizontal, 16)
+                NativeNotice(error).padding(NativeCardLayout.insets)
+                Button("Reload provider settings") { Task { await model.load() } }.padding(.horizontal, NativeCardLayout.horizontal)
             }
             if model.loaded {
                 NativeSettingRow(title: "Provider") {
@@ -131,12 +131,12 @@ struct NativeProviderSettings: View {
                                     Task { await model.save() }
                                 }
                             }), options: modelOptions, fixedWidth: 190)
-                            .popover(isPresented: $enteringModel) {
+                            .popover(isPresented: $enteringModel, arrowEdge: .bottom) {
                                 VStack(alignment: .leading, spacing: 12) {
                                     Text("Model ID").font(NativeTypography.body())
                                     TextField("Model ID from your provider", text: $customModel).onSubmit { applyModel() }
                                     Button("Save", action: applyModel).buttonStyle(NativeControlButtonStyle(primary: true))
-                                }.padding(16).frame(width: 280)
+                                }.padding(16).modifier(NativeMenuSurface())
                             }
                             if model.refreshing { ProgressView().controlSize(.small) }
                             else {
@@ -149,7 +149,7 @@ struct NativeProviderSettings: View {
                 }
                 if model.configuration.provider != .local && model.configuration.provider != .apple {
                     Text("Polishing sends dictation to your provider. API keys stay in Keychain.")
-                        .font(NativeTypography.caption).foregroundStyle(.lilloSecondary).padding(16)
+                        .font(NativeTypography.caption).foregroundStyle(.lilloSecondary).padding(NativeCardLayout.insets)
                 }
             }
         }.disabled(model.saving)
@@ -175,6 +175,17 @@ struct NativeProviderSettings: View {
             return try await ProviderPolisher(configuration: configuration, key: key)
                 .generate(input, instructions: preferences.selectedPolishingPrompt?.prompt)
         }).polish(text).text
+    }
+    /// Cleanup during speech is limited to the on-device model: a cloud provider
+    /// must never receive words from a dictation the user may still cancel.
+    static func progressive(_ preferences: WritingPreferences) async -> ProgressivePolisher? {
+        let instructions = preferences.selectedPolishingPrompt?.prompt
+        guard preferences.polishingEnabled, ProgressivePolisher.supports(instructions),
+              let configuration = try? await PolishingConfigurationStore().load(),
+              configuration.provider == .local, !configuration.model.isEmpty else { return nil }
+        let polisher = ProviderPolisher(configuration: configuration, key: "")
+        return ProgressivePolisher(prepare: { preferences.prepare($0).text },
+                                   generate: { try await polisher.generate($0, instructions: instructions) })
     }
     static func warm() async throws {
         let configuration = try await PolishingConfigurationStore().load()

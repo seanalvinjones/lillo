@@ -166,6 +166,7 @@ struct NativeSettingsView: View {
     @ObservedObject private var appearance = NativeAppearance.shared
     @ObservedObject private var recording = NativeRecordingModel.shared
     @AppStorage("meetingDisplayName") private var meetingName = ""
+    @AppStorage(NativeExternalRecording.key) private var externalRecording = false
     @State private var microphone = false
     @State private var accessibility = false
     @State private var input = false
@@ -180,7 +181,7 @@ struct NativeSettingsView: View {
                 NativeSettingsGroup(title: "Transcription") {
                     NativeStreamingSetting()
                     NativeDivider()
-                    NativeWritingSettingsView(expanded: true, vocabularyOnly: true).padding(16)
+                    NativeWritingSettingsView(expanded: true, vocabularyOnly: true).padding(NativeCardLayout.insets)
                     NativeDivider()
                     NativeTrailingSpaceSetting()
                 }
@@ -235,7 +236,7 @@ struct NativeSettingsView: View {
                     }
                     if scheme == .dark {
                     NativeDivider()
-                    NativePercentageRow(title: "Window opacity", value: $appearance.windowOpacity).padding(.horizontal, 16)
+                    NativePercentageRow(title: "Window opacity", value: $appearance.windowOpacity).padding(.horizontal, NativeCardLayout.horizontal)
                     }
                 }
                 NativeSettingsGroup(title: "App Icon", description: "Choose the icon shown in your Dock.") {
@@ -253,7 +254,7 @@ struct NativeSettingsView: View {
                                 .accessibilityAddTraits(appearance.appIconTheme == icon ? .isSelected : [])
                         }
                         Spacer()
-                    }.padding(16)
+                    }.padding(NativeCardLayout.insets)
                 }
                 NativeLillAppearanceSettings(appearance: appearance)
                 }
@@ -266,6 +267,11 @@ struct NativeSettingsView: View {
                     permission("Input Monitoring", granted: input, pane: "Privacy_ListenEvent")
                     NativeDivider()
                     permission("System audio", granted: screenAudio, pane: "Privacy_ScreenCapture")
+                    NativeDivider()
+                    NativeSettingRow(title: "Let other apps start recording", description: "Off means only you can start a recording. Turn it on to use the lillo command or an automation.") {
+                        Toggle("Let other apps start recording", isOn: $externalRecording).labelsHidden()
+                            .toggleStyle(NativeToggleStyle(showsLabel: false)).fixedSize()
+                    }
                 }
                 HStack { Spacer()
                     Button {
@@ -318,7 +324,7 @@ struct NativeSettingsView: View {
             Button("Manage") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
             }.buttonStyle(NativeBorderlessButtonStyle())
-        }.padding(16).frame(minHeight: 72)
+        }.padding(NativeCardLayout.insets).frame(minHeight: 72)
     }
     private func check() {
         let status = NativePermissionSnapshot.current()
@@ -345,7 +351,6 @@ struct NativeLillAppearanceSettings: View {
             placement.adjust(next)
         })
     }
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             GeometryReader { geometry in
@@ -364,15 +369,13 @@ struct NativeLillAppearanceSettings: View {
                 }.frame(width: geometry.size.width, height: geometry.size.height)
             }.frame(height: 300).clipShape(RoundedRectangle(cornerRadius: 18))
             HStack(spacing: 0) {
-                phaseButton("Listening", value: "recording")
-                phaseButton("Polishing", value: "processing")
-                phaseButton("Pasted", value: "pasted")
-                Button { floating.phase = phase; floating.toggle(appearance: appearance) } label: {
-                    Text(floating.visible ? "Hide preview" : "Float the Lill").font(NativeTypography.body(12)).padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(NativePalette.text(scheme).opacity(floating.visible ? 0.06 : 0))
-                }.buttonStyle(NativePlainButtonStyle()).accessibilityAddTraits(floating.visible ? .isSelected : [])
-            }.clipShape(Capsule())
-                .overlay { Capsule().strokeBorder(NativePalette.line(scheme), lineWidth: 1) }
+                NativeSegment("Listening", selected: phase == "recording") { phase = "recording" }
+                NativeSegment("Polishing", selected: phase == "processing") { phase = "processing" }
+                NativeSegment("Pasted", selected: phase == "pasted") { phase = "pasted" }
+                NativeSegment(floating.visible ? "Hide preview" : "Float the Lill", selected: floating.visible) {
+                    floating.phase = phase; floating.toggle(appearance: appearance)
+                }
+            }.modifier(NativeSegmentTrack())
             .help("Float the Lill opens a draggable preview without recording.")
             if floating.visible || floating.blocked {
                 Text(floating.visible ? "Drag the floating preview to move it. The microphone is off for this preview." : "Finish dictation to open the floating preview.")
@@ -387,7 +390,7 @@ struct NativeLillAppearanceSettings: View {
             }
             NativeSettingsGroup(title: "Size", description: "Scale the entire Lill, including text, controls and live words.") {
                 NativePercentageRow(title: "Overall size", value: $appearance.lillScale, range: 50...100)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, NativeCardLayout.horizontal)
             }
             NativeSettingsGroup(title: "Default Position", description: "Move the Lill on every display. Vertical runs from bottom to top. Dragging the Lill also saves its position.") {
                 percentage("Horizontal", value: positionBinding(\.x))
@@ -412,12 +415,6 @@ struct NativeLillAppearanceSettings: View {
             }
             .onDisappear { floating.close() }
     }
-    private func phaseButton(_ label: String, value: String) -> some View {
-        Button { phase = value } label: {
-            Text(label).font(NativeTypography.body(12)).padding(.horizontal, 14).padding(.vertical, 10)
-                .background(NativePalette.text(scheme).opacity(phase == value ? 0.06 : 0))
-        }.buttonStyle(NativePlainButtonStyle()).accessibilityAddTraits(phase == value ? .isSelected : [])
-    }
     private func controls(_ controls: [NativeAppearance.LillControl]) -> some View {
         ForEach(controls) { control in
             if control != controls.first { NativeDivider() }
@@ -425,7 +422,7 @@ struct NativeLillAppearanceSettings: View {
         }
     }
     private func percentage(_ title: String, value: Binding<Double>) -> some View {
-        NativePercentageRow(title: title, value: value).padding(.horizontal, 16)
+        NativePercentageRow(title: title, value: value).padding(.horizontal, NativeCardLayout.horizontal)
     }
 }
 

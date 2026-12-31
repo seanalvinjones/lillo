@@ -23,12 +23,26 @@ enum NativePaste {
     static func cancelPendingSubmit() { autoSubmit.cancel() }
     // Metadata only; submitted means macOS received events, not destination acceptance.
     private(set) static var lastAttempt: [String: String] = [:]
+    private static var landing: NativePasteLanding?
+    /// Returns once the last paste is visible in its app, or after a short limit.
+    static func waitForLanding() async throws {
+        guard let watched = landing else { return }
+        landing = nil
+        // Accessibility calls can block on a busy app, so they stay off the main thread.
+        let wait = Task.detached(priority: .userInitiated) { try await watched.wait() }
+        let landed = try await withTaskCancellationHandler { try await wait.value } onCancel: { wait.cancel() }
+        lastAttempt["landed"] = landed ? "seen" : "unconfirmed"
+    }
     static func submit(_ text: String) -> Bool {
+        landing = nil
         lastAttempt = perform(text, settings: .shared, runtime: Runtime(
             trusted: { AXIsProcessTrusted() }, frontmost: {
                 NSWorkspace.shared.frontmostApplication.map { ($0.processIdentifier, $0.bundleIdentifier ?? "unknown") }
             }, ownPID: ProcessInfo.processInfo.processIdentifier,
-            clipboard: { clipboard.prepare($0, keep: $1) }, send: send,
+            clipboard: { clipboard.prepare($0, keep: $1) }, send: { text, method, pid in
+                landing = .watch(pid)
+                return send(text, method: method, pid: pid)
+            },
             cancelSubmit: { autoSubmit.cancel() }, enqueue: { autoSubmit.enqueue($0, destination: $1) },
             practice: { insertPractice($0, responder: NSApp.keyWindow?.firstResponder) },
             context: focusedTextContext))
@@ -106,9 +120,12 @@ enum NativePaste {
     }
     private static func focusedTextContext(_ pid: Int32) -> TextContext? {
         let application = AXUIElementCreateApplication(pid)
+        // The system default is six seconds; a busy app must not hold up the paste.
+        AXUIElementSetMessagingTimeout(application, 0.3)
         guard let focused = attribute(application, kAXFocusedUIElementAttribute as CFString),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let element = unsafeDowncast(focused, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, 0.3)
         if let subrole = attribute(element, kAXSubroleAttribute as CFString) as? String,
            subrole == "AXSecureTextField" { return nil }
         guard let rangeValue = attribute(element, kAXSelectedTextRangeAttribute as CFString),

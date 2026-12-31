@@ -9,6 +9,7 @@ struct LilloNativeApp: App {
     private let instance: NativeInstanceLease
     @NSApplicationDelegateAdaptor(NativeAppDelegate.self) private var delegate
     init() {
+        PrivateFiles.restrictNewFiles()
         do { instance = try NativeInstanceLease(directory: LibraryStore.productionDirectory) }
         catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
@@ -403,20 +404,14 @@ struct NativeLibraryView: View {
             }
             Button { meetingOptions.toggle() } label: { Image(systemName: "slider.horizontal.3").frame(width: 34, height: 34).contentShape(Circle()) }
                 .buttonStyle(NativePlainButtonStyle()).help("Meeting Options").accessibilityLabel("Meeting Options")
-                .popover(isPresented: $meetingOptions) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Meeting Options").font(NativeTypography.heading())
-                        TextField("Meeting name (optional)", text: $meetingTitle).disabled(live || busy)
-                        Toggle("Ask to record calls", isOn: $promptForMeetings)
-                        Toggle("Summarize automatically", isOn: $autoSummary)
-                        Button("Import transcript…", systemImage: "doc.badge.plus") {
-                            meetingOptions = false
-                            Task { @MainActor in
-                                await Task.yield()
-                                importingTranscript = true
-                            }
-                        }.buttonStyle(NativeControlButtonStyle()).disabled(live || busy)
-                    }.toggleStyle(NativeToggleStyle()).padding(20).frame(width: 320)
+                .popover(isPresented: $meetingOptions, arrowEdge: .bottom) {
+                    NativeMeetingOptionsMenu(title: $meetingTitle, prompt: $promptForMeetings, summarize: $autoSummary, locked: live || busy) {
+                        meetingOptions = false
+                        Task { @MainActor in
+                            await Task.yield()
+                            importingTranscript = true
+                        }
+                    }
                 }
             Button {
                 Task {
@@ -453,8 +448,8 @@ struct NativeLibraryView: View {
     private var compactRows: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                if let error = model.error { Text(error).foregroundStyle(.orange) }
-                if let error = nativeMeetings.error { Text(error).foregroundStyle(.orange) }
+                if let error = model.error { NativeNotice(error) }
+                if let error = nativeMeetings.error { NativeNotice(error) }
                 if section == .meetings {
                     meetingComposer.padding(.bottom, 10)
                     let matches = nativeMeetings.records.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.transcript.localizedCaseInsensitiveContains(query) }
@@ -478,11 +473,11 @@ struct NativeLibraryView: View {
                                         NativeMeetingDisclosure(expanded: selectedMeetingID == meeting.id.uuidString) {
                                             selectedMeetingID = selectedMeetingID == meeting.id.uuidString ? nil : meeting.id.uuidString
                                         }
-                                    }.padding(.top, 3)
+                                    }
                                 }.modifier(NativeMeetingSurface())
                                 if selectedMeetingID == meeting.id.uuidString {
                                     NativeMeetingDetail(record: meeting, meetings: nativeMeetings, inline: true) { selectedMeetingID = nil }.id(meeting.id)
-                                        .padding(.horizontal, 22).padding(.vertical, 20)
+                                        .padding(NativeCardLayout.insets)
                                     NativeDivider()
                                 }
                             }
@@ -499,11 +494,11 @@ struct NativeLibraryView: View {
                                         NativeMeetingDisclosure(expanded: selectedMeetingID == meeting.id) {
                                             selectedMeetingID = selectedMeetingID == meeting.id ? nil : meeting.id
                                         }
-                                    }.padding(.top, 3)
+                                    }
                                 }.modifier(NativeMeetingSurface())
                                 if selectedMeetingID == meeting.id {
                                     OriginalMeetingDetail(record: meeting, model: model) { selectedMeetingID = nil }.id(meeting.id)
-                                        .padding(.horizontal, 22).padding(.vertical, 20)
+                                        .padding(NativeCardLayout.insets)
                                     NativeDivider()
                                 }
                             }
@@ -522,8 +517,8 @@ struct NativeLibraryView: View {
                             NSWorkspace.shared.open(model.directory.appendingPathComponent("native-recordings"))
                         }.buttonStyle(NativeBorderlessButtonStyle()).fixedSize()
                     }.font(NativeTypography.caption)
-                    if let error = historyRetry.error { Text(error).foregroundStyle(.orange).font(NativeTypography.caption) }
-                    if let error = historyActions.error { Text(error).foregroundStyle(.orange).font(NativeTypography.caption) }
+
+                    if let error = historyActions.error { NativeNotice(error) }
                     if let id = historyActions.lastRemoved {
                         HStack {
                             Text("Removed from history. Audio is retained.").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
@@ -535,7 +530,7 @@ struct NativeLibraryView: View {
                     if historyEntries.isEmpty {
                         Text(model.refreshing ? "Loading history…" : historyActions.savedOnly ? "No saved recordings yet." : "No transcriptions yet. Start recording to build your history!")
                             .font(NativeTypography.detail).foregroundStyle(.lilloSecondary)
-                            .frame(maxWidth: .infinity).padding(20)
+                            .frame(maxWidth: .infinity).padding(NativeCardLayout.insets)
                     }
                     ForEach(Array(historyEntries.prefix(visibleHistoryCount))) { entry in
                         VStack(alignment: .leading, spacing: 12) {
@@ -545,15 +540,25 @@ struct NativeLibraryView: View {
                                 Spacer()
                                 NativeHistoryRowActions(entry: entry, actions: historyActions)
                             }
-                            if historyRetry.activeID == entry.id {
-                                Text("Transcribing…").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
-                            }
                             let text = historyActions.edits[entry.id]?.transcript ?? entry.text
-                            Text(text.isEmpty ? "No transcript available." : text)
-                                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            Group {
+                                if historyRetry.activeID == entry.id {
+                                    Text("Transcribing…")
+                                } else if let notice = historyRetry.notices[entry.id] {
+                                    NativeNotice(notice)
+                                } else if !hasText {
+                                    Text("No transcript available")
+                                }
+                            }
+                            .font(NativeTypography.caption)
+                            .foregroundStyle(.lilloSecondary)
+                            if hasText {
+                                Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             if let audio = entry.audio { NativeHistoryAudio(id: entry.id, audio: audio) }
                             else if let id = entry.legacyID { NativeLegacyHistoryAudio(id: id, directory: model.directory) }
-                        }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 20)
+                        }.padding(NativeCardLayout.insets)
                         if entry.id != historyEntries.prefix(visibleHistoryCount).last?.id { NativeDivider() }
                     }
                     }.modifier(NativeTableSurface())
@@ -643,17 +648,16 @@ struct NativeLibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if let error = model.error {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange).textSelection(.enabled)
+                        NativeNotice(error).textSelection(.enabled)
                     }
-                    if let error = nativeMeetings.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
+                    if let error = nativeMeetings.error { NativeNotice(error).textSelection(.enabled) }
                     if section == .meetings, let meeting = selectedNativeMeeting {
                         NativeMeetingDetail(record: meeting, meetings: nativeMeetings) { selectedMeetingID = nil }.id(meeting.id)
-                                .padding(.horizontal, 18).padding(.vertical, 14)
+                                .padding(NativeCardLayout.insets)
                             NativeDivider()
                     } else if section == .meetings, let meeting = selectedMeeting {
                         OriginalMeetingDetail(record: meeting, model: model) { selectedMeetingID = nil }.id(meeting.id)
-                                .padding(.horizontal, 18).padding(.vertical, 14)
+                                .padding(NativeCardLayout.insets)
                             NativeDivider()
                     } else if section == .dictations, let dictation = selectedNativeDictation {
                         Text(dictation.created, style: .date).font(NativeTypography.heading(20))

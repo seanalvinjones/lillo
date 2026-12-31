@@ -35,6 +35,17 @@ public actor LibraryEdits {
     public func titles() throws -> [String: String] {
         try titleSnapshot(strict: true).titles
     }
+    /// Meetings hidden from the library, which searches and answers must leave out too.
+    public func removedIDs() throws -> Set<String> {
+        guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+        var result: Set<String> = []
+        for url in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) where url.pathExtension == "json" {
+            guard let data = try? PrivateFiles.read(url),
+                  let saved = try? JSONDecoder().decode(LibraryMeetingEdit.self, from: data), saved.removed == true else { continue }
+            result.insert(saved.meetingID)
+        }
+        return result
+    }
     public func titleSnapshot(strict: Bool = false) throws -> (titles: [String: String], unreadable: Int) {
         guard FileManager.default.fileExists(atPath: root.path) else { return ([:], 0) }
         guard try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
@@ -71,14 +82,22 @@ public actor LibraryEdits {
         if let transcript { edit.transcript = transcript }
         if let speakerNames { edit.speakerNames = speakerNames }
         if let removed { edit.removed = removed }
+        let data = try JSONEncoder().encode(edit)
+        // A file above the read limit could never be opened again, so keep the previous one.
+        guard data.count <= 16_000_000 else { throw CocoaError(.fileWriteOutOfSpace) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let path = file(meetingID)
-        try JSONEncoder().encode(edit).write(to: path, options: .atomic)
+        try data.write(to: path, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
         let handle = try FileHandle(forWritingTo: path)
         defer { try? handle.close() }
         try handle.synchronize()
         return edit
+    }
+    /// The summary, edits and speaker names of a deleted meeting leave with it.
+    public func remove(meetingID: String, recycleRoot: URL? = nil) throws {
+        Self.writeLock.lock(); defer { Self.writeLock.unlock() }
+        try PrivateFiles.recycle(file(meetingID), into: recycleRoot, as: "notes-")
     }
     private func file(_ id: String) -> URL {
         Self.file(id, root: root)

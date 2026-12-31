@@ -20,10 +20,14 @@ struct NativeRecordingRuntime {
     var preferences: () async throws -> WritingPreferences
     var polish: (String) async throws -> String
     var paste: (String) -> Bool
+    /// Returns when the pasted text is visible in its app, or after a short limit.
+    var waitForPaste: () async throws -> Void = {}
     // Nil uses the native overlay; a supplied sink must never create windows.
     var presentation: ((String) -> Void)? = nil
     var levelPresentation: (([Double]) -> Void)? = nil
     var configuredPolish: ((String, WritingPreferences) async throws -> String)? = nil
+    /// Nil means this dictation is cleaned in one request after release.
+    var progressivePolish: (WritingPreferences) async -> ProgressivePolisher? = { _ in nil }
     var warmPolish: () async throws -> Void = {}
     var polishLeaseRefreshInterval: Duration = .seconds(600)
     var retainModel: (UUID) async -> Void = { _ in }
@@ -40,7 +44,7 @@ struct NativeRecordingRuntime {
         return Self(root: LibraryStore.productionDirectory.appendingPathComponent("native-recordings"),
             defaults: .standard,
             startCapture: { directory, level in
-                NativeHistoryRetry.shared.cancel()
+                NativeHistoryRetry.shared.interrupt()
                 NativeHistoryPlayback.shared.stop()
                 NativePaste.cancelPendingSubmit()
                 NativeMeetingModel.shared.cancelSpeakerAnalysis()
@@ -72,9 +76,11 @@ struct NativeRecordingRuntime {
             preferences: { try await WritingPreferencesStore().load() },
             polish: { try await LocalPolisher().polish($0).text },
             paste: { NativePaste.submit($0) },
+            waitForPaste: { try await NativePaste.waitForLanding() },
             configuredPolish: { text, preferences in
                 try await NativeConfiguredPolishing.polish(text, preferences: preferences)
-            }, warmPolish: { try await NativeConfiguredPolishing.warm() },
+            }, progressivePolish: { await NativeConfiguredPolishing.progressive($0) },
+            warmPolish: { try await NativeConfiguredPolishing.warm() },
             retainModel: { if !streaming.available { await recognition.retainModel(for: $0) } },
             releaseModel: { id in Task { await recognition.releaseModel(for: id) } },
             startStreaming: { id, partial in streaming.start(id, ring: microphone.preview, onPartial: partial) },

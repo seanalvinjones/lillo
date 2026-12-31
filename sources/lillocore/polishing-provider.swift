@@ -133,7 +133,7 @@ public enum PolishingCredentials {
     }
 }
 
-private final class NoProviderRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+final class NoProviderRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }
@@ -148,7 +148,7 @@ public struct ProviderPolisher: Sendable {
         self.configuration = configuration; self.key = key; self.session = session; self.requests = requests
     }
     private func request(_ path: String) throws -> URLRequest {
-        var request = URLRequest(url: try configuration.endpoint(path)); request.timeoutInterval = 4
+        var request = URLRequest(url: try configuration.endpoint(path)); request.timeoutInterval = 10
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !key.isEmpty {
             if configuration.provider == .anthropic { request.setValue(key, forHTTPHeaderField: "x-api-key") }
@@ -202,6 +202,9 @@ public struct ProviderPolisher: Sendable {
             || object?["stop_reason"] as? String == "max_tokens"
             || choices?.first?["finish_reason"] as? String == "length" {
             throw URLError(.dataLengthExceedsMaximum)
+        }
+        if choices?.first?["finish_reason"] as? String == "content_filter" {
+            throw PolishingProviderError("The provider left out part of the text.")
         }
         if local, let text = object?["response"] as? String { return text }
         if anthropic, let content = object?["content"] as? [[String: Any]] { return content.compactMap { $0["text"] as? String }.joined() }

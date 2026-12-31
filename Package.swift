@@ -2,11 +2,11 @@
 import PackageDescription
 import Foundation
 
-// The system SQLite on this Mac cannot open a closed WAL library read-only
-// without pre-existing sidecars. Use the already-installed newer engine for
-// development; the standalone app must bundle it before distribution.
+// The system SQLite can't open a closed write-ahead-logging library read-only
+// without its sidecar files. Link a current engine straight into the app: with
+// no separate library file, macOS can refuse to load any outside code.
 let sqliteLibraryDirectory = ProcessInfo.processInfo.environment["LILLO_SQLITE_LIB_DIR"] ?? "/opt/homebrew/opt/sqlite/lib"
-precondition(FileManager.default.fileExists(atPath: sqliteLibraryDirectory + "/libsqlite3.dylib"),
+precondition(FileManager.default.fileExists(atPath: sqliteLibraryDirectory + "/libsqlite3.a"),
              "A current SQLite library is required. Set LILLO_SQLITE_LIB_DIR to its library directory.")
 
 let package = Package(
@@ -18,10 +18,11 @@ let package = Package(
     targets: [
         .systemLibrary(name: "CSQLite", path: "sources/csqlite"),
         .target(name: "LilloCore", dependencies: ["CSQLite"], path: "sources/lillocore", linkerSettings: [
-            .unsafeFlags(["-L" + sqliteLibraryDirectory]), .linkedLibrary("sqlite3")
+            .unsafeFlags([sqliteLibraryDirectory + "/libsqlite3.a"])
         ]),
         .target(name: "LilloOverlay", path: "sources/lillooverlay", swiftSettings: [.swiftLanguageMode(.v5)]),
         .executableTarget(name: "LilloNative", dependencies: ["LilloCore", "LilloOverlay"], path: "sources/lillonative", resources: [.process("resources")]),
+        .testTarget(name: "LilloCoreTests", dependencies: ["LilloCore", "LilloOverlay", "LilloNative", "CSQLite"], path: "tests/lillocoretests"),
     ],
     swiftLanguageModes: [.v6]
 )

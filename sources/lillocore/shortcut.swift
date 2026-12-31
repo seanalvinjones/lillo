@@ -44,7 +44,7 @@ public struct HoldShortcut: Sendable {
     public mutating func update(key: UInt16?, down: Bool, modifiers: Shortcut.Modifiers, repeatKey: Bool = false) -> Action? {
         if repeatKey { return nil }
         if !held, down, shortcut.matches(key: key, modifiers: modifiers) { held = true; return .start }
-        if held, (!down && key == shortcut.key || !modifiers.isSuperset(of: shortcut.modifiers)) {
+        if held, (!down && key != nil && key == shortcut.key || !modifiers.isSuperset(of: shortcut.modifiers)) {
             held = false; return .stop
         }
         return nil

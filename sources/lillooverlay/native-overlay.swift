@@ -71,7 +71,9 @@ private final class OverlayModel: ObservableObject {
         phase == "idle" && hovered && !dragging && hoverOwner == ObjectIdentifier(drag)
     }
     @Published var hoverOwner: ObjectIdentifier?
-    var expanded: Bool { phase == "recording" && hovered && !dragging }
+    /// Listening and polishing can both be discarded until text is pasted.
+    var cancellable: Bool { ["recording", "processing", "polishing"].contains(phase) }
+    var expanded: Bool { cancellable && hovered && !dragging }
     func expanded(on drag: OverlayDragCoordinator) -> Bool {
         expanded && hoverOwner == ObjectIdentifier(drag)
     }
@@ -166,6 +168,43 @@ public struct LilloAppearancePreview: View {
     }
 }
 
+#if DEBUG
+func lilloTestPillWidth(phase: String, styleWidth: Double, hovered: Bool = false) -> Double {
+    let model = OverlayModel()
+    model.phase = phase
+    model.style.width = styleWidth
+    model.hovered = hovered
+    return model.pillWidth
+}
+
+func lilloTestPillHeight(phase: String) -> Double {
+    let model = OverlayModel()
+    model.phase = phase
+    return model.pillHeight
+}
+
+func lilloTestWaveBarCount() -> Int {
+    waveBarCount
+}
+
+func lilloTestHoverNetContentShift() -> Double {
+    let model = OverlayModel()
+    model.hovered = true
+    return model.pillOffset + model.contentOffset
+}
+
+func lilloTestProcessingDotCount() -> Int { processingDotCount }
+
+func lilloTestRibbonUsesFeatherMask() -> Bool {
+    ribbonFeatherInset > 0 && ribbonFeatherBlur > 0
+}
+
+func lilloTestRibbonBackdropBlurOpacity() -> Double { ribbonBackdropBlurOpacity }
+
+func lilloTestRibbonUsesSeparateBackdropFeather() -> Bool {
+    ribbonBackdropInset == ribbonFeatherInset && ribbonBackdropFeatherBlur == ribbonFeatherBlur
+}
+#endif
 
 private struct BackdropBlur: NSViewRepresentable {
     let radius: CGFloat
@@ -560,7 +599,7 @@ private final class NativeOverlayHostingView: NSHostingView<NativeOverlayView> {
     func track(_ location: NSPoint?) {
         let owner = ObjectIdentifier(drag)
         let inside = location.map(containsPointer) ?? false
-        let over = (model.phase == "idle" || model.phase == "recording") && !model.dragging && inside
+        let over = (model.phase == "idle" || model.cancellable) && !model.dragging && inside
         // AppKit hitTest alone cannot forward events to another application's window.
         let capture = pressedAction != nil || drag.inProgress || inside
         if let window, window.ignoresMouseEvents == capture {
@@ -732,7 +771,7 @@ private func focusedApplicationWindowFrame() -> CGRect? {
     let element = AXUIElementCreateApplication(application.processIdentifier)
     var windowValue: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &windowValue) == .success,
-          let windowValue else { return nil }
+          let windowValue, CFGetTypeID(windowValue) == AXUIElementGetTypeID() else { return nil }
     let window = unsafeBitCast(windowValue, to: AXUIElement.self)
     var positionValue: CFTypeRef?, sizeValue: CFTypeRef?
     guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &positionValue) == .success,
@@ -1098,6 +1137,13 @@ func ribbonTranscriptAddition(previous: [String], next: [String]) -> [String]? {
     return nil
 }
 
+#if DEBUG
+func lilloTestBoundedRibbon(_ words: [String]) -> (lines: Int, retained: Int, last: String?, lineID: Int) {
+    let model = OverlayModel()
+    for word in words { model.words.append(word) }
+    return (model.wrappedLines.count, model.words.count, model.words.last, model.firstLineID)
+}
+#endif
 
 private var controller: NativeOverlayController?
 
@@ -1289,6 +1335,42 @@ public func lilloNativeOverlaySetTranscript(_ text: String) {
 }
 
 #if DEBUG
+func lilloTestHiddenPositionDoesNotPresentOrCancel() -> Bool {
+    let overlay = NativeOverlayController()
+    overlay.position = .none
+    for phase in ["recording", "processing", "pasted"] {
+        overlay.show(phase: phase)
+        overlay.reassertActiveVisibility()
+        if overlay.panel.isVisible || overlay.model.phase != phase { return false }
+    }
+    overlay.hide()
+    return !overlay.panel.isVisible
+}
+
+func lilloTestOverlayAccessibleActions() -> Bool {
+    let overlay = NativeOverlayController()
+    return overlay.panel.title == "Lillo dictation"
+        && overlay.panel.accessibilityLabel() == "Lillo dictation"
+        && overlay.panel.accessibilityCustomActions()?.map(\.name) == ["Cancel dictation", "Recenter The Lill"]
+        && !overlay.panel.canBecomeKey && !overlay.panel.isVisible
+}
+
+func lilloTestEventDrivenDrag() -> Bool {
+    let overlay = NativeOverlayController()
+    let origin = overlay.panel.frame.origin
+    overlay.drag.begin(at: NSPoint(x: 200, y: 60))
+    overlay.drag.move(to: NSPoint(x: 260, y: 85))
+    let moved = overlay.panel.frame.origin
+    // After the window follows the pointer, the same screen point has the
+    // original local offset. Repeated input must not accumulate extra movement.
+    for _ in 0..<20 { overlay.drag.move(to: NSPoint(x: 200, y: 60)) }
+    let stable = overlay.panel.frame.origin == moved
+    overlay.drag.finish()
+    overlay.drag.move(to: NSPoint(x: 300, y: 100))
+    return moved == NSPoint(x: origin.x + 60, y: origin.y + 25)
+        && stable && overlay.panel.frame.origin == moved && !overlay.panel.isVisible
+}
+
 public func lilloNativeOverlayDiagnostics() -> [String: Double] {
     guard Thread.isMainThread, let controller else { return [:] }
     let view = controller.panel.contentView as? NativeOverlayHostingView
@@ -1315,5 +1397,203 @@ public func lilloNativeOverlayDiagnostics() -> [String: Double] {
             "last_down_y": Double(view?.lastDownPosition.y ?? 0),
             "hovered": controller.model.hovered ? 1 : 0,
             "dragging": controller.model.dragging ? 1 : 0]
+}
+
+func lilloTestRestoresInterruptedFade() -> Bool {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    let overlay = NativeOverlayController()
+    // Exercise the same already-visible branch used when show interrupts hide,
+    // but never order the test panel onto the user's screen.
+    overlay.panel.alphaValue = 0.2
+    overlay.animateAppearance(appearing: false)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    return overlay.panel.alphaValue > 0.99 && !overlay.panel.isVisible
+}
+
+func lilloTestAlwaysOnTopPolicy() -> Bool {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    let overlay = NativeOverlayController()
+    overlay.panel.level = .normal
+    overlay.applyVisibilityPolicy()
+    let policy = overlay.panel.level.rawValue > NSWindow.Level.screenSaver.rawValue
+        && overlay.panel.collectionBehavior.contains(.canJoinAllSpaces)
+        && overlay.panel.collectionBehavior.contains(.fullScreenAuxiliary)
+        && overlay.panel.collectionBehavior.contains(.canJoinAllApplications)
+        && !overlay.panel.canBecomeKey && !overlay.panel.canBecomeMain
+        && !overlay.panel.hidesOnDeactivate && !overlay.panel.canHide
+        && overlay.panel.contentView?.acceptsFirstMouse(for: nil) == true
+    // Workspace changes while idle must never resurrect a dismissed Lill.
+    overlay.reassertActiveVisibility()
+    return policy && !overlay.panel.isVisible
+}
+
+func lilloTestImmediateCancel() -> Bool {
+    let target = CancelHitView()
+    var calls = 0
+    target.cancel = { calls += 1 }
+    guard let event = NSEvent.mouseEvent(
+        with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+    ) else { return false }
+    target.mouseDown(with: event)
+    return calls == 1 && target.acceptsFirstMouse(for: event)
+}
+
+func lilloTestRapidReopen() -> Bool {
+    let overlay = NativeOverlayController()
+    overlay.show(phase: "recording")
+    overlay.hide()
+    overlay.show(phase: "recording")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+    let visible = overlay.panel.isVisible
+    overlay.panel.orderOut(nil)
+    return visible
+}
+
+func lilloNativeOverlaySetHovered(_ hovered: Bool) {
+    onMain { controller?.model.hovered = hovered }
+}
+#endif
+
+
+#if DEBUG
+// Exercise the real lifecycle with presentation intercepted: no test windows.
+func lilloTestActiveVisibilityRecovery() -> Bool {
+    var presentations = 0
+    let overlay = NativeOverlayController(presentPanel: { _ in presentations += 1 })
+    overlay.position = .bottom
+    for cycle in 0..<20 {
+        overlay.show(phase: cycle.isMultiple(of: 2) ? "recording" : "processing")
+        let initial = presentations
+        RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+        guard presentations > initial else { overlay.hide(); return false }
+        overlay.hide()
+    }
+    let stopped = presentations
+    RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+    guard presentations == stopped else { return false }
+    overlay.position = .none
+    overlay.show(phase: "recording")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+    overlay.hide()
+    return presentations == stopped && !overlay.panel.isVisible
+}
+
+@MainActor
+func lilloTestPillHoverAndPlacement() -> Bool {
+    let screen = CGRect(x: 0, y: 66, width: 1920, height: 984)
+    let overlay = NativeOverlayController(presentPanel: { _ in }, screenFrames: { [screen] }, activeScreenFrame: { screen })
+    defer { overlay.hide() }
+    overlay.position = .bottom
+    overlay.panel.setFrameOrigin(overlay.position.origin(in: screen, panelSize: overlay.panel.frame.size))
+    guard let view = overlay.panel.contentView as? NativeOverlayHostingView else { return false }
+    let middle = panelWidth / 2
+    for scale in [0.5, 0.75, 0.9, 0.92, 1.0] {
+        overlay.model.scale = scale
+        for phase in ["idle", "recording", "pasted", "processing"] {
+            overlay.show(phase: phase)
+            let inside = CGPoint(x: middle, y: 34 + overlay.model.pillHeight * scale / 2)
+            let outside = CGPoint(x: middle, y: 33)
+            let corner = CGPoint(x: middle - (overlay.model.pillWidth / 2 - 1) * scale, y: 34 + scale)
+            view.track(outside)
+            guard overlay.panel.ignoresMouseEvents, !overlay.model.expanded, !view.containsPointer(corner), !view.containsPointer(outside) else { return false }
+            view.track(inside)
+            guard !overlay.panel.ignoresMouseEvents, view.containsPointer(inside), overlay.model.expanded == overlay.model.cancellable else { return false }
+            let close = CGPoint(x: middle - (overlay.model.pillWidth / 2 - 12) * scale, y: inside.y)
+            guard view.hitsClose(close) == overlay.model.cancellable else { return false }
+            func capture(_ suffix: String) {
+                guard scale == 0.9, let folder = ProcessInfo.processInfo.environment["LILLO_NATIVE_SNAPSHOT_DIR"] else { return }
+                let host = NSHostingView(rootView: NativeOverlayView(model: overlay.model, drag: overlay.drag))
+                host.frame = NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight)
+                host.layoutSubtreeIfNeeded()
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let url = URL(fileURLWithPath: folder).appendingPathComponent("lill-\(phase)-\(suffix).png")
+                try? rep.representation(using: .png, properties: [:])?.write(to: url)
+            }
+            let mic = CGPoint(x: middle - 34 * scale, y: inside.y)
+            let meeting = CGPoint(x: middle + 34 * scale, y: inside.y)
+            if phase == "idle" {
+                guard overlay.model.width(on: overlay.drag) == 104,
+                      view.action(at: CGPoint(x: middle - 15 * scale, y: inside.y)) == nil,
+                      view.action(at: CGPoint(x: middle + 15 * scale, y: inside.y)) == nil,
+                      view.action(at: mic) == .dictate, view.action(at: meeting) == .meeting,
+                      view.action(at: inside) == nil, !overlay.model.expanded else { return false }
+                view.track(mic)
+                guard view.action(at: mic) == .dictate, overlay.model.hoveredAction == .dictate else { return false }
+                capture("mic")
+                view.track(meeting)
+                guard overlay.model.hoveredAction == .meeting else { return false }
+                capture("people")
+                view.track(inside)
+                guard overlay.model.hoveredAction == nil else { return false }
+                overlay.model.meetingActive = true
+                capture("meeting")
+                overlay.model.meetingActive = false
+            } else if overlay.model.cancellable {
+                guard view.action(at: CGPoint(x: middle + 30 * scale, y: inside.y)) == nil else { return false }
+            }
+            capture("hover")
+            view.track(outside)
+            guard overlay.model.hoveredAction == nil, !overlay.model.expanded, !view.hitsClose(close) else { return false }
+            guard view.action(at: mic) == nil, view.action(at: meeting) == nil else { return false }
+            capture("exit")
+            view.track(inside)
+            view.track(nil)
+            guard !overlay.model.expanded else { return false }
+        }
+    }
+    let oldCenter = screen.minY + 34 + (12 + (panelHeight - 34 - 24) / 2) * 0.92
+    let newCenter = overlay.panel.frame.minY + 34 + 14 * 0.92
+    return abs(oldCenter - newCenter - 40) < 6
+}
+
+func lilloTestOverlayFollowsActiveScreen() -> Bool {
+    let left = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let right = CGRect(x: 1440, y: 0, width: 1440, height: 900)
+    var active = left
+    let overlay = NativeOverlayController(
+        presentPanel: { _ in },
+        screenFrames: { [left, right] },
+        activeScreenFrame: { active }
+    )
+    overlay.position = .bottom
+    overlay.panel.setFrameOrigin(overlay.position.origin(in: left, panelSize: overlay.panel.frame.size))
+    overlay.model.scale = 0.6
+    overlay.show(phase: "idle")
+    guard overlay.panel.ignoresMouseEvents, !overlay.model.expanded,
+          overlay.mirrors.first?.ignoresMouseEvents == true else { return false }
+    guard let view = overlay.panel.contentView as? NativeOverlayHostingView else { return false }
+    let center = CGPoint(x: panelWidth / 2, y: 34 + 8 * overlay.model.scale)
+    view.track(center)
+    guard !overlay.panel.ignoresMouseEvents else { return false }
+    view.track(CGPoint(x: center.x + 90, y: center.y))
+    guard overlay.panel.ignoresMouseEvents else { return false }
+    view.track(center)
+    guard view.containsPointer(center), !view.hitsClose(center), !overlay.model.expanded,
+          overlay.model.pillWidth == 54, overlay.model.pillHeight == 28 else { return false }
+    view.track(nil)
+    overlay.relativePosition = CGPoint(x: 0.5, y: 0)
+    overlay.show(phase: "recording")
+    guard abs(overlay.panel.frame.minY + 34 - left.minY - 2) < 1 else { return false }
+    guard overlay.panel.ignoresMouseEvents else { return false }
+    for index in 0..<20 {
+        active = index.isMultiple(of: 2) ? right : left
+        overlay.reassertActiveVisibility()
+        let pillCenter = CGPoint(
+            x: overlay.panel.frame.midX,
+            y: overlay.panel.frame.minY + 34 + overlay.model.pillHeight / 2
+        )
+        guard active.contains(pillCenter), overlay.mirrors.count == 1,
+              let other = overlay.mirrors.first, !other.canBecomeKey,
+              (active == left ? right : left).contains(CGPoint(x: other.frame.midX, y: other.frame.midY))
+        else { overlay.hide(); return false }
+    }
+    overlay.show(phase: "pasted")
+    RunLoop.main.run(until: Date().addingTimeInterval(1.8))
+    guard overlay.active, overlay.model.phase == "idle", overlay.panel.ignoresMouseEvents,
+          overlay.mirrors.count == 1 else { return false }
+    overlay.hide()
+    return overlay.mirrors.isEmpty && !overlay.panel.isVisible
 }
 #endif

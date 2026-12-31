@@ -1,9 +1,16 @@
-"""Read-only, dependency-free Lillo MCP server. JSON-RPC over stdio."""
+"""Dependency-free Lillo MCP server. JSON-RPC over stdio.
+
+Tools only read. The one file written is a small connection note per assistant
+(its name and the time), so Lillo can show who is connected.
+"""
 from pathlib import Path
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import sys
+import tempfile
+import time
 import uuid
 
 ROOT = Path.home() / "Library/Application Support/ca.theliminals.lillo.portfolio"
@@ -21,6 +28,48 @@ TOOLS = [
       "field": {"type": "string", "enum": ["transcript", "summary"], "default": "transcript"},
       "offset": OFFSET, "limit": {"type": "integer", "minimum": 1, "maximum": 20000, "default": 6000}}, ["kind", "id"])
 ]
+
+AGENTS = ROOT / "native-mcp/agents"
+MAX_AGENTS = 50
+CLIENT = None  # Connection-note key of the assistant on this pipe.
+
+def agent_name(value):
+    text = "".join(c if c.isprintable() else " " for c in value) if isinstance(value, str) else ""
+    return " ".join(text.split())[:64] or "Unknown assistant"
+
+def agent_key(name):
+    return hashlib.sha256(name.casefold().encode()).hexdigest()
+
+def safe_folder():
+    return not any(p.is_symlink() for p in (ROOT, AGENTS.parent, AGENTS))
+
+def remember(info):
+    """Note the connection. A failure here must never stop the assistant."""
+    global CLIENT
+    name = agent_name(info.get("name") if isinstance(info, dict) else None)
+    CLIENT = agent_key(name)
+    try:
+        # Only a Mac that already has Lillo data gets a note.
+        if not ROOT.is_dir() or not safe_folder():
+            return
+        AGENTS.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = AGENTS / (CLIENT + ".json")
+        if not path.exists() and len(list(AGENTS.glob("*.json"))) >= MAX_AGENTS:
+            return
+        fd, temp = tempfile.mkstemp(dir=AGENTS, prefix=".note-")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump({"name": name, "connected": time.time()}, f)
+            os.replace(temp, path)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
+    except (OSError, ValueError):
+        pass
+
+def turned_off():
+    """Lillo's Disconnect button leaves an .off marker beside the note."""
+    return CLIENT is not None and (AGENTS / (CLIENT + ".off")).exists()
 
 def load(path, optional=False):
     for item in (path, *path.parents):
@@ -109,15 +158,18 @@ def call(name, args):
 def handle(req):
     method, params = req.get("method"), req.get("params", {})
     if method == "initialize":
+        remember(params.get("clientInfo"))
         version = params.get("protocolVersion")
         return {"protocolVersion": version if version in ["2024-11-05","2025-03-26",VERSION,"2025-11-25"] else VERSION,
-                "capabilities": {"tools": {}}, "serverInfo": {"name": "lillo", "version": "1.0.0"}}
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "lillo", "version": "1.1.0"}}
     if method == "ping":
         return {}
     if method == "tools/list":
         return {"tools": [dict(name=n, description=d, annotations={"readOnlyHint": True, "openWorldHint": False},
             inputSchema=dict(type="object", properties=p, required=r, additionalProperties=False)) for n,d,p,r in TOOLS]}
     if method == "tools/call":
+        if turned_off():
+            return {"isError":True, "content":[{"type":"text", "text":"This assistant is disconnected in Lillo. The user can reconnect it on Lillo's MCP page."}]}
         try:
             output = call(params["name"], params.get("arguments", {}))
             return {"content":[{"type":"text", "text":json.dumps(output, ensure_ascii=False)}]}

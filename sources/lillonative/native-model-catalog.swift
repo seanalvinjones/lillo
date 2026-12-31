@@ -125,14 +125,14 @@ struct NativeModelCard: View {
                                 Label("Download", systemImage: "arrow.down.to.line").font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
                             } else if downloaded { Text("Delete").hidden().accessibilityHidden(true) }
                         }.frame(height: 20)
-                    }.padding(.horizontal, 16).padding(.vertical, 12)
+                    }.padding(NativeCardLayout.insets)
                         .contentShape(RoundedRectangle(cornerRadius: 16))
                 }.buttonStyle(NativePlainButtonStyle()).disabled(disabled)
                     .accessibilityLabel((active ? "Active model: " : downloaded ? "Select " : "Download ") + model.label)
                 if downloaded && showRemoval {
                     Button(action: remove) { Label("Delete", systemImage: "trash").font(NativeTypography.caption) }
                         .buttonStyle(NativeBorderlessButtonStyle()).foregroundStyle(.lilloSecondary)
-                        .disabled(!canRemove).padding(.trailing, 16).padding(.bottom, 12)
+                        .disabled(!canRemove).padding(.trailing, NativeCardLayout.horizontal).padding(.bottom, NativeCardLayout.vertical)
                         .accessibilityLabel("Remove " + model.label + " download")
                         .help(canRemove ? "Move model download to Trash" : "Select another model before removing this download.")
                 }
@@ -143,7 +143,7 @@ struct NativeModelCard: View {
                     Text(preparationLabel).font(NativeTypography.caption).foregroundStyle(.lilloSecondary)
                     Spacer()
                     Button("Cancel", action: cancel)
-                }.padding(.horizontal, 16).padding(.bottom, 12)
+                }.padding(.horizontal, NativeCardLayout.horizontal).padding(.bottom, NativeCardLayout.vertical)
             }
         }
         .background(NativePalette.text(scheme).opacity(hovered && !disabled ? 0.06 : active ? 0.04 : 0))

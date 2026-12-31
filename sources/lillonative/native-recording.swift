@@ -8,7 +8,7 @@ final class NativeRecordingModel: ObservableObject {
     static let shared = NativeRecordingModel()
     private static weak var overlayOwner: NativeRecordingModel?
     enum Phase { case idle, listening, transcribing, polishing }
-    @Published var phase: Phase = .idle { didSet { applyPendingShortcutChanges() } }
+    @Published var phase: Phase = .idle { didSet { lastActive = .now; applyPendingShortcutChanges() } }
     @Published var text = ""
     @Published var error: String?
     @Published var recordingURL: URL?
@@ -121,10 +121,15 @@ final class NativeRecordingModel: ObservableObject {
     private var polishLeaseRefresh: Task<Void, Never>?
     private var previewWork: Task<Void, Never>?
     private var usingStreaming = false
+    private var progressive: (polisher: ProgressivePolisher, settings: WritingPreferences)?
     private(set) var lastRecognitionPath = "none"
     private var skipRequested = false
     private var closing = false
     private var shutdownWork: Task<Void, Never>?
+    private var pasteConfirmation: Task<Void, Never>?
+    private var lastActive = ContinuousClock.now
+    /// Time since the last dictation ended, or since launch.
+    var idleTime: Duration { phase == .idle && !isStarting ? lastActive.duration(to: .now) : .zero }
 
     init(runtime: NativeRecordingRuntime = .live()) {
         self.runtime = runtime
@@ -269,6 +274,7 @@ final class NativeRecordingModel: ObservableObject {
         if let reason = runtime.unavailableReason() { error = reason; shortcuts.resetRecordingIntent(); return }
         requestingPermission = true
         defer { requestingPermission = false }
+        pasteConfirmation?.cancel()
         let token = UUID()
         operation = token
         waveformLevels = Array(repeating: 0.0, count: 12)
@@ -298,6 +304,7 @@ final class NativeRecordingModel: ObservableObject {
                 }
             }
             self.directory = directory
+            discardProgressivePolish()
             raw = ""; polishInput = ""; error = nil; recordingURL = nil
             phase = .listening
             overlay("recording")
@@ -306,12 +313,14 @@ final class NativeRecordingModel: ObservableObject {
             previewWork = nil
             usingStreaming = runtime.startStreaming(token) { [weak self] value in
                 await MainActor.run {
-                    guard let self, self.operation == token, self.phase == .listening,
-                          self.showDictationPreview, self.runtime.presentation == nil else { return }
+                    guard let self, self.operation == token, self.phase == .listening else { return }
+                    if let polisher = self.progressive?.polisher { Task { await polisher.observe(value) } }
+                    guard self.showDictationPreview, self.runtime.presentation == nil else { return }
                     let visible = value.split(whereSeparator: \.isWhitespace).suffix(LiveTranscript.wordLimit).joined(separator: " ")
                     lilloNativeOverlaySetTranscript(visible)
                 }
             }
+            if usingStreaming { prepareProgressivePolish(token: token, forcePolishing: forcePolishing) }
             if !usingStreaming && showDictationPreview { beginPreview(token: token) }
         } catch { runtime.releaseModel(token); self.error = error.localizedDescription; operation = nil; shortcuts.resetRecordingIntent() }
     }
@@ -371,6 +380,7 @@ final class NativeRecordingModel: ObservableObject {
                         if forcePolishing { preferences.polishingEnabled = true }
                     }
                     catch {
+                        guard operation == token, !Task.isCancelled else { return }
                         preferences.polishingEnabled = false
                         self.error = "Custom writing preferences are unavailable; original text is retained. \(error.localizedDescription)"
                     }
@@ -382,13 +392,18 @@ final class NativeRecordingModel: ObservableObject {
                     if skipRequested || plan.bypassPolishing { try await finish(plan.text, directory: directory, token: token); return }
                     phase = .polishing
                     let result: String
-                    if let configuredPolish = runtime.configuredPolish {
+                    if let polisher = await progressivePolisher(for: settings) {
+                        guard operation == token, !Task.isCancelled else { return }
+                        progressive = (polisher, settings)
+                        result = try await polisher.finish(plan.text).text
+                    } else if let configuredPolish = runtime.configuredPolish {
                         result = try await configuredPolish(plan.text, settings)
                     } else { result = try await runtime.polish(plan.text) }
                     guard operation == token else { return }
                     try await finish(result, directory: directory, token: token)
                 } catch {
                     guard operation == token else { return }
+                    discardProgressivePolish()
                     self.error = "\(error.localizedDescription) Your recording is retained."
                     runtime.releaseModel(token)
                     phase = .idle; operation = nil
@@ -398,10 +413,35 @@ final class NativeRecordingModel: ObservableObject {
         } catch { runtime.releaseModel(token); runtime.cancelStreaming(token); self.error = error.localizedDescription; phase = .idle; operation = nil; hideOverlay() }
     }
 
+    /// Clean finished sentences while the user is still speaking, so release only
+    /// waits for the last few. Nothing here can paste or replace the transcript.
+    private func prepareProgressivePolish(token: UUID, forcePolishing: Bool) {
+        Task { [weak self, runtime] in
+            guard var settings = try? await runtime.preferences() else { return }
+            if forcePolishing { settings.polishingEnabled = true }
+            guard settings.polishingEnabled, let polisher = await runtime.progressivePolish(settings),
+                  let self, self.operation == token, self.phase == .listening else { return }
+            self.progressive = (polisher, settings)
+        }
+    }
+
+    /// Work done under different settings is discarded, never pasted.
+    private func progressivePolisher(for settings: WritingPreferences) async -> ProgressivePolisher? {
+        if let progressive, progressive.settings == settings { return progressive.polisher }
+        discardProgressivePolish()
+        return await runtime.progressivePolish(settings)
+    }
+
+    private func discardProgressivePolish() {
+        guard let polisher = progressive?.polisher else { return }
+        progressive = nil
+        Task { await polisher.cancel() }
+    }
+
     func skip() {
         if phase == .transcribing { skipRequested = true; return }
         guard phase == .polishing, let directory, let id = recordID else { return }
-        work?.cancel()
+        work?.cancel(); discardProgressivePolish()
         let token = UUID(); operation = token
         let available = polishInput
         work = Task {
@@ -413,7 +453,8 @@ final class NativeRecordingModel: ObservableObject {
     func cancel() {
         shortcuts.resetRecordingIntent()
         if let recordID { runtime.releaseModel(recordID); runtime.cancelStreaming(recordID) }
-        operation = nil; work?.cancel(); previewWork?.cancel()
+        operation = nil; work?.cancel(); previewWork?.cancel(); discardProgressivePolish()
+        pasteConfirmation?.cancel()
         polishLeaseRefresh?.cancel(); polishLeaseRefresh = nil
         if phase == .listening { recordingURL = try? runtime.stopCapture() }
         phase = .idle
@@ -498,17 +539,33 @@ final class NativeRecordingModel: ObservableObject {
         }
     }
 
-    private func finish(_ result: String, directory: URL, token: UUID, record: UUID? = nil) async throws {
+    private func finish(_ output: String, directory: URL, token: UUID, record: UUID? = nil) async throws {
         guard operation == token, !Task.isCancelled else { throw CancellationError() }
-        try result.write(to: directory.appendingPathComponent("transcript.txt"), atomically: true, encoding: .utf8)
-        if let audio = recordingURL {
-            try await history.save(NativeHistoryRecord(id: record ?? token, created: created, audio: audio, raw: raw, text: result, completed: true))
+        let result = PlainPunctuation.clean(output)
+        discardProgressivePolish()
+        // A new dictation can begin during the save, so take this one's values now.
+        let finished = recordingURL.map {
+            NativeHistoryRecord(id: record ?? token, created: created, audio: $0, raw: raw, text: result, completed: true)
         }
-        guard operation == token, !Task.isCancelled else { return }
         runtime.releaseModel(record ?? recordID ?? token)
         text = result; phase = .idle; operation = nil
-        if automaticallyPaste, runtime.paste(result) { overlay("pasted") }
+        // The recognized words are already saved, so the paste does not wait for the disk.
+        if automaticallyPaste, runtime.paste(result) { showPastedOnceVisible() }
         else { hideOverlay() }
+        do {
+            try result.write(to: directory.appendingPathComponent("transcript.txt"), atomically: true, encoding: .utf8)
+            if let finished { try await history.save(finished) }
+        } catch { self.error = "\(error.localizedDescription) The final text was not saved to History; your recording is retained." }
+    }
+
+    private func showPastedOnceVisible() {
+        pasteConfirmation?.cancel()
+        pasteConfirmation = Task { [weak self, runtime] in
+            try? await runtime.waitForPaste()
+            // A newer recording, cancel or quit owns the Lill from here.
+            guard let self, !Task.isCancelled, !self.closing, self.phase == .idle, !self.isStarting else { return }
+            self.overlay("pasted")
+        }
     }
 }
 
@@ -523,7 +580,7 @@ struct NativeRecordingView: View {
                 Spacer()
                 Button("Done") { dismiss() }.disabled(model.phase != .idle)
             }
-            Text("Local \(models.selected.label) transcription and cleanup. Shortcut dictation pastes once into your current app; your transcript is also saved.").foregroundStyle(.lilloSecondary).font(NativeTypography.detail)
+            Text("\(models.selected.label) transcribes on this Mac. Cleanup uses the provider chosen in Settings. Shortcut dictation pastes once into your current app; your transcript is also saved.").foregroundStyle(.lilloSecondary).font(NativeTypography.detail)
             HStack {
                 Text("Dictation shortcut").foregroundStyle(.lilloSecondary)
                 NativeShortcutEditor(recording: model, title: "Dictation shortcut", text: model.shortcutLabel, target: .dictation)

@@ -59,7 +59,17 @@ final class MeetingAudioSink: NSObject, SCStreamOutput, @unchecked Sendable {
     private var lastSpan: [String: Int] = [:]
     private var stopped = false
     private var failure: (any Error)?
-    init(directory: URL) { self.directory = directory }
+    private let failed: (@Sendable (String) -> Void)?
+    init(directory: URL, failed: (@Sendable (String) -> Void)? = nil) { self.directory = directory; self.failed = failed }
+    var failureMessage: String? { lock.lock(); defer { lock.unlock() }; return failure?.localizedDescription }
+    /// Report the first problem at once: a meeting must not look recorded while nothing is saved.
+    private func fail(_ error: any Error) {
+        lock.lock()
+        let first = failure == nil && !stopped
+        if failure == nil { failure = error }
+        lock.unlock()
+        if first { failed?(error.localizedDescription) }
+    }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard sample.isValid, CMSampleBufferDataIsReady(sample), type == .audio || type == .microphone else { return }
@@ -74,28 +84,30 @@ final class MeetingAudioSink: NSObject, SCStreamOutput, @unchecked Sendable {
             guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
             let source = type == .microphone ? "microphone" : "system"
             appendAudio(buffer, source: source, time: CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)))
-        } catch { lock.lock(); failure = error; lock.unlock() }
+        } catch { fail(error) }
     }
 
     func appendAudio(_ buffer: AVAudioPCMBuffer, source: String, time: Double) {
+        do { try store(buffer, source: source, time: time) } catch { fail(error) }
+    }
+
+    private func store(_ buffer: AVAudioPCMBuffer, source: String, time: Double) throws {
         lock.lock(); defer { lock.unlock() }
         guard !stopped, failure == nil else { return }
-        do {
-            let format = buffer.format
-            let count = Int(buffer.frameLength)
-            if files[source] == nil {
-                files[source] = try AudioArchive(url: directory.appendingPathComponent(source + ".caf"), format: format)
-            }
-            files[source]?.append(buffer)
-            let position = frames[source, default: 0]
-            if let index = lastSpan[source], abs(spans[index].hostTime + Double(spans[index].frames) / spans[index].sampleRate - time) < 0.025 {
-                spans[index].frames += Int64(count)
-            } else {
-                lastSpan[source] = spans.count
-                spans.append(MeetingAudioSpan(source: source, hostTime: time, fileFrame: position, frames: Int64(count), sampleRate: format.sampleRate))
-            }
-            frames[source] = position + Int64(count)
-        } catch { failure = error }
+        let format = buffer.format
+        let count = Int(buffer.frameLength)
+        if files[source] == nil {
+            files[source] = try AudioArchive(url: directory.appendingPathComponent(source + ".caf"), format: format)
+        }
+        files[source]?.append(buffer)
+        let position = frames[source, default: 0]
+        if let index = lastSpan[source], abs(spans[index].hostTime + Double(spans[index].frames) / spans[index].sampleRate - time) < 0.025 {
+            spans[index].frames += Int64(count)
+        } else {
+            lastSpan[source] = spans.count
+            spans.append(MeetingAudioSpan(source: source, hostTime: time, fileFrame: position, frames: Int64(count), sampleRate: format.sampleRate))
+        }
+        frames[source] = position + Int64(count)
     }
 
     func finish() throws -> MeetingCaptureResult {
@@ -149,15 +161,17 @@ public final class MeetingCapture {
         config.sampleRate = 48000; config.channelCount = 2
         let excluded = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
         let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
-        let delegate = MeetingStreamDelegate { [weak self] message in
+        // The token keeps a late failure of an earlier capture from ending this one.
+        let failed: @Sendable (String) -> Void = { [weak self] message in
             Task { @MainActor in
-                guard let self, self.stream != nil else { return }
+                guard let self, self.generation == token, self.stream != nil else { return }
                 _ = try? await self.stop()
                 self.onFailure?(message)
             }
         }
+        let delegate = MeetingStreamDelegate(failed: failed)
         let stream = SCStream(filter: filter, configuration: config, delegate: delegate)
-        let sink = MeetingAudioSink(directory: directory)
+        let sink = MeetingAudioSink(directory: directory, failed: failed)
         let queue = DispatchQueue(label: "ca.theliminals.lillo.meeting-audio", qos: .userInitiated)
         try stream.addStreamOutput(sink, type: .audio, sampleHandlerQueue: queue)
         try stream.addStreamOutput(sink, type: .microphone, sampleHandlerQueue: queue)
@@ -168,6 +182,7 @@ public final class MeetingCapture {
             }
             self.stream = stream; self.sink = sink
             streamDelegate = delegate; outputQueue = queue
+            if let message = sink.failureMessage { failed(message) }
         } catch { _ = try? sink.finish(); throw error }
     }
 

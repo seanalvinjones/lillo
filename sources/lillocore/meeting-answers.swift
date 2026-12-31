@@ -17,7 +17,7 @@ public actor MeetingAnswers {
     public func read(meetingID: String) throws -> [MeetingQuestionRecord] {
         let path = file(meetingID)
         guard FileManager.default.fileExists(atPath: path.path) else { return [] }
-        let document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: path))
+        let document = try JSONDecoder().decode(Document.self, from: PrivateFiles.read(path))
         guard document.meetingID == meetingID else { throw CocoaError(.fileReadCorruptFile) }
         return document.entries
     }
@@ -35,6 +35,11 @@ public actor MeetingAnswers {
         defer { try? handle.close() }
         try handle.synchronize()
         return entries
+    }
+    /// The questions about a deleted meeting leave with it.
+    public func remove(meetingID: String, recycleRoot: URL? = nil) throws {
+        Self.writeLock.lock(); defer { Self.writeLock.unlock() }
+        try PrivateFiles.recycle(file(meetingID), into: recycleRoot, as: "questions-")
     }
     private func file(_ id: String) -> URL {
         let key = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()

@@ -67,15 +67,19 @@ public actor HandyStreamingTranscriber: StreamingSpeechEngine {
         if let preparation { try await preparation.value; return }
         let task = Task { try await self.load() }
         preparation = task
-        do { try await task.value; preparation = nil; scheduleIdleUnload() }
-        catch { preparation = nil; throw error }
+        // A shutdown may already have replaced this load with a newer one.
+        do { try await task.value; if preparation == task { preparation = nil }; scheduleIdleUnload() }
+        catch { if preparation == task { preparation = nil }; throw error }
     }
 
     public func begin(_ id: UUID) async throws {
         try Task.checkCancellation()
         guard active == nil, !busy else { throw ReduxFailure.busy }
         idleTask?.cancel(); idleGeneration = UUID(); active = id; sent = 0
-        do { try await warmUp(); try Task.checkCancellation() }
+        do {
+            try await withTaskCancellationHandler { try await warmUp() } onCancel: { Task { await self.cancel(id) } }
+            try Task.checkCancellation()
+        }
         catch { cancel(id); throw error }
         guard active == id, !busy, loaded else { throw ReduxFailure.busy }
         let reply = try await command(["operation": "begin"], for: id)
@@ -134,6 +138,7 @@ public actor HandyStreamingTranscriber: StreamingSpeechEngine {
         let token = generation
         let owned = Process(), inPipe = Pipe(), outPipe = Pipe()
         owned.executableURL = executable; owned.arguments = [model.path]
+        owned.environment = PrivateFiles.helperEnvironment()
         owned.standardInput = inPipe; owned.standardOutput = outPipe; owned.standardError = FileHandle.nullDevice
         let (stream, continuation) = AsyncThrowingStream<Data, any Error>.makeStream(bufferingPolicy: .bufferingOldest(8))
         let decoder = HandyReplyLines(continuation)

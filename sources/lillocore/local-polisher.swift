@@ -9,10 +9,12 @@ public struct PolishResult: Sendable {
 /// retains the complete input. Cancellation by the caller never produces paste text.
 public struct LocalPolisher: Sendable {
     public static let keepAlive = "15m"
-    // UTF-8 bytes conservatively bound tokens; allow comparable output space.
-    // Short dictation avoids Ollama's large default KV cache without clipping long input.
+    // Changing num_ctx makes Ollama reload the model for several seconds, longer
+    // than the whole cleanup budget, so ordinary dictation must stay on the
+    // warmed 4096. Two UTF-8 bytes per token is still a generous estimate (English
+    // is about four); allow comparable output space.
     public static func options(system: String, input: String) throws -> [String: Int] {
-        let needed = system.utf8.count + 2 * input.utf8.count + 1024
+        let needed = (system.utf8.count + 2 * input.utf8.count) / 2 + 512
         guard let context = [4096, 8192, 16384, 32768].first(where: { $0 >= needed }) else {
             throw URLError(.dataLengthExceedsMaximum)
         }
@@ -25,7 +27,7 @@ public struct LocalPolisher: Sendable {
 
     /// Preparation is separate from the user's short cleanup budget. An empty
     /// prompt loads the local model without sending dictation or generating text.
-    public static func warmUp(model: String = "qwen3:4b-instruct", instructions: String? = nil, session: URLSession = .shared, requests: LocalModelRequests = .shared) async throws {
+    public static func warmUp(model: String = "qwen3:4b-instruct", instructions: String? = nil, session: URLSession = LocalModelRequests.session, requests: LocalModelRequests = .shared) async throws {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 60
@@ -41,7 +43,7 @@ public struct LocalPolisher: Sendable {
             // instructions only, never microphone audio or a partial transcript.
             // Interactive polish may preempt this single-token preparation.
             let substituted = instructions.contains("${output}")
-            let system = (substituted ? PolishingPrompt.standard.prompt : instructions)
+            let system = PolishingPrompt.messages(for: "", instructions: instructions).system
             let prompt = substituted ? instructions.replacingOccurrences(of: "${output}", with: "") : " "
             var options = try Self.options(system: system, input: prompt)
             options["num_predict"] = 1
@@ -53,12 +55,12 @@ public struct LocalPolisher: Sendable {
         }
     }
 
-    public init(model: String = "qwen3:4b-instruct", session: URLSession = .shared, instructions: String? = nil, requests: LocalModelRequests = .shared) {
+    public init(model: String = "qwen3:4b-instruct", session: URLSession = LocalModelRequests.session, instructions: String? = nil, requests: LocalModelRequests = .shared) {
         self.generate = { input in
             var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.timeoutInterval = 4
+            request.timeoutInterval = 10
             let (systemText, userText) = PolishingPrompt.messages(for: input, instructions: instructions)
             request.httpBody = try JSONSerialization.data(withJSONObject: [
                 "model": model, "stream": false, "think": false, "keep_alive": Self.keepAlive,

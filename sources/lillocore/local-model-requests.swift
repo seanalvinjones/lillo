@@ -11,6 +11,9 @@ public actor LocalModelRequests {
         let kind: Kind
         let task: Task<(Data, URLResponse), any Error>
     }
+    /// Shared by every local request. Redirects are refused, so a program that
+    /// takes over the local port cannot send a transcript to another address.
+    public static let session = URLSession(configuration: .ephemeral, delegate: NoProviderRedirects(), delegateQueue: nil)
     private var active: Active?
     public typealias Transport = @Sendable (URLRequest, URLSession) async throws -> (Data, URLResponse)
     private let transport: Transport
